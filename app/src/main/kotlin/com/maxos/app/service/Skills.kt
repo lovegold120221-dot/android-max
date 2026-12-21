@@ -57,7 +57,7 @@ import okhttp3.OkHttpClient
 fun phoneSkills(
     context: Context,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    coding: suspend (String) -> String = { throw IllegalStateException("Code tasks need the local gateway. Open Brains settings first.") },
+    coding: suspend (String) -> String = { throw IllegalStateException("Code tasks need a configured provider. Open Brains settings first.") },
     update: (String) -> Unit = {},
     activity: ActivityTracker? = ActivityBridge.tracker,
     sendImage: ((ByteArray) -> Unit)? = null,

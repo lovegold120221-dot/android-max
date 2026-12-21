@@ -79,6 +79,21 @@ class TokenStore(context: Context) : OAuthTokens {
         prefs.edit().remove("oauth_verifier").remove("oauth_state").apply()
     }
 
+    /** Sealed model catalog and pricing fetched from direct providers. */
+    fun setModelsCache(json: String?) {
+        if (json == null) prefs.edit().remove("direct_models_cache").apply() else prefs.edit().putString("direct_models_cache", json).apply()
+    }
+    fun modelsCache(): String? = prefs.getString("direct_models_cache", null)
+
+    /** Per-provider API key stored inside Keystore-encrypted preferences. */
+    fun providerKey(providerKey: String): String? = prefs.getString("provider_key_$providerKey", null)?.takeIf { it.isNotBlank() }
+    fun setProviderKey(providerKey: String, key: String) = prefs.edit().putString("provider_key_$providerKey", key.trim()).apply()
+    fun clearProviderKey(providerKey: String) = prefs.edit().remove("provider_key_$providerKey").apply()
+
+    /** Non-secret per-provider config (enabled, custom base URL, default model id). */
+    fun providerConfigJson(): String? = prefs.getString("provider_configs", null)
+    fun setProviderConfigJson(json: String) = prefs.edit().putString("provider_configs", json).apply()
+
     fun openCode(): String? = prefs.getString("opencode_password", null)?.takeIf { it.isNotBlank() }
     fun setOpenCode(password: String) = prefs.edit().putString("opencode_password", password.trim()).apply()
     fun clearOpenCode() = prefs.edit().remove("opencode_password").apply()
