@@ -119,6 +119,8 @@ class MaxOsForegroundService : LifecycleService() {
 
             ACTION_DUE -> due(intent.getStringExtra(EXTRA_TEXT).orEmpty(), intent.getBooleanExtra(EXTRA_ACT, false))
 
+            ACTION_STOP_TASKS -> tools?.cancelActing()
+
             else -> startSession()
         }
         return START_NOT_STICKY
@@ -240,7 +242,8 @@ class MaxOsForegroundService : LifecycleService() {
                 runMacro = { steps -> agentRef?.runMacro(steps) ?: com.maxos.app.agent.ToolResult.failed("Agent isn't ready yet.") }
             ),
             openCamera = { openActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)) },
-            locked = { getSystemService(KeyguardManager::class.java).isDeviceLocked }
+            locked = { getSystemService(KeyguardManager::class.java).isDeviceLocked },
+            isToolAllowed = { settings.isToolAllowed(it) }
         )
         CameraFeed.sink = { frame ->
             val current = AgentStateHolder.state.value
@@ -474,6 +477,7 @@ class MaxOsForegroundService : LifecycleService() {
         const val ACTION_ANSWER = "com.maxos.app.ANSWER"
         const val ACTION_DUE = "com.maxos.app.DUE"
         const val ACTION_CONTROL_MODE = "com.maxos.app.CONTROL_MODE"
+        const val ACTION_STOP_TASKS = "com.maxos.app.STOP_TASKS"
         private const val ACTION_MESSAGE = "com.maxos.app.MESSAGE"
         private const val ACTION_TEXT_ONLY = "com.maxos.app.TEXT_ONLY"
         private const val ACTION_VOICE = "com.maxos.app.VOICE"
@@ -524,5 +528,8 @@ class MaxOsForegroundService : LifecycleService() {
         fun answer(ctx: Context, id: String, approved: Boolean) = ctx.startService(intent(ctx, ACTION_ANSWER).putExtra(EXTRA_ID, id).putExtra(EXTRA_APPROVED, approved))
         fun toggleMute(ctx: Context) = ctx.startService(intent(ctx, ACTION_TOGGLE_MUTE))
         fun controlModeChanged(ctx: Context, autonomous: Boolean) = ctx.startService(intent(ctx, ACTION_CONTROL_MODE).putExtra(EXTRA_AUTONOMOUS, autonomous))
+        fun stopTasks(ctx: Context) {
+            if (alive) ctx.startService(intent(ctx, ACTION_STOP_TASKS))
+        }
     }
 }

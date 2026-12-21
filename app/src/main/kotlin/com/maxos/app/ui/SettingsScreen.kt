@@ -99,6 +99,7 @@ fun SettingsScreen(
     onOpenVault: () -> Unit = {},
     onOpenBrains: () -> Unit = {},
     onOpenCloud: () -> Unit = {},
+    onOpenAutomation: () -> Unit = {},
     onShutdown: () -> Unit = {},
     onOpenObserver: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -236,6 +237,10 @@ fun SettingsScreen(
                 "Some things stay blocked even in full control: accessibility and permission changes, Max's own settings, " +
                     "blind taps on protected screens, and made-up passwords."
             )
+        }
+
+        Section("Agent & automation") {
+            LinkRow("Routines, permissions & tasks", "Configure autonomous controls", onOpenAutomation)
         }
 
         Section("Phone control") {

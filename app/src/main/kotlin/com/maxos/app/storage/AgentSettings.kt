@@ -2,6 +2,7 @@ package com.maxos.app.storage
 
 import android.content.Context
 import com.maxos.app.BuildConfig
+import com.maxos.app.agent.ToolPermissionGroup
 import com.maxos.app.audio.AudioEngine
 
 /** How Max handles actions that SafetyGuard would normally hold for approval. */
@@ -107,6 +108,25 @@ class AgentSettings(context: Context) {
             prefs.edit().putString(KEY_OAUTH, value.trim()).apply()
         }
 
+    /** IDs of [ToolPermissionGroup]s the user explicitly turned off. Empty means all allowed. */
+    var disabledToolGroups: Set<String>
+        get() = prefs.getStringSet(KEY_DISABLED_TOOLS, null).orEmpty().toSet()
+        set(value) {
+            prefs.edit().putStringSet(KEY_DISABLED_TOOLS, value.toSet()).apply()
+        }
+
+    fun isToolGroupEnabled(group: ToolPermissionGroup): Boolean = group.id !in disabledToolGroups
+
+    fun setToolGroupEnabled(group: ToolPermissionGroup, enabled: Boolean) {
+        disabledToolGroups = if (enabled) {
+            disabledToolGroups - group.id
+        } else {
+            disabledToolGroups + group.id
+        }
+    }
+
+    fun isToolAllowed(tool: String): Boolean = ToolPermissionGroup.isAllowed(tool, disabledToolGroups)
+
     private companion object {
         const val FILE = "agent_settings"
         const val KEY_THINKING = "thinking_style"
@@ -120,5 +140,6 @@ class AgentSettings(context: Context) {
         const val KEY_TRAIL = "action_trail"
         const val KEY_AUTO_CLEAR = "auto_clear_days"
         const val KEY_OAUTH = "oauth_client_id"
+        const val KEY_DISABLED_TOOLS = "disabled_tool_groups"
     }
 }

@@ -52,7 +52,8 @@ class AgentTools(
     /** The Capability Observer's backlog; null leaves the observer off (tests, debug driver). */
     observerLedger: CapabilityLedger? = null,
     observerModel: () -> Boolean = { true },
-    onObserverStatus: (ObserverStatus) -> Unit = {}
+    onObserverStatus: (ObserverStatus) -> Unit = {},
+    isToolAllowed: (String) -> Boolean = { true }
 ) : SessionTools {
     private val broker = ConfirmationBroker(clock)
     private val ledger = Ledger(clock)
@@ -113,7 +114,8 @@ class AgentTools(
         forgetConversation = {
             conversation?.clear()
             memory?.beginSession()
-        }
+        },
+        isToolAllowed = isToolAllowed
     ).also { operator.router = it }
 
     private var saved = conversation?.activity() ?: SavedActivity()

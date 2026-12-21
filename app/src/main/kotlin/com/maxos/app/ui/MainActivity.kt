@@ -239,6 +239,7 @@ class MainActivity : ComponentActivity() {
                 onOpenVault = { page = Page.VAULT },
                 onOpenBrains = { page = Page.BRAINS },
                 onOpenCloud = { page = Page.CLOUD },
+                onOpenAutomation = { page = Page.AUTOMATION },
                 onOpenObserver = { page = Page.OBSERVER },
                 onShutdown = {
                     setWakeWord(false)
@@ -258,6 +259,9 @@ class MainActivity : ComponentActivity() {
         } else if (page == Page.CLOUD) {
             BackHandler { page = Page.SETTINGS }
             CloudSyncScreen { page = Page.SETTINGS }
+        } else if (page == Page.AUTOMATION) {
+            BackHandler { page = Page.SETTINGS }
+            AutomationScreen(onBack = { page = Page.SETTINGS })
         } else if (page == Page.OBSERVER) {
             BackHandler { page = Page.SETTINGS }
             ObserverScreen { page = Page.SETTINGS }
@@ -420,4 +424,4 @@ class MainActivity : ComponentActivity() {
     private fun notificationsGranted() = Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)
 }
 
-private enum class Page { HOME, SETTINGS, USAGE, NOTES, ABOUT, LEGAL, DIAGNOSTICS, STUDIO, VAULT, BRAINS, CLOUD, OBSERVER }
+private enum class Page { HOME, SETTINGS, USAGE, NOTES, ABOUT, LEGAL, DIAGNOSTICS, STUDIO, VAULT, BRAINS, CLOUD, AUTOMATION, OBSERVER }

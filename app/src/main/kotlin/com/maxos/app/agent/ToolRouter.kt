@@ -75,7 +75,8 @@ class ToolRouter(
     private val activity: ActivityTracker = ActivityTracker(clock),
     private val annotate: (suspend (String, String) -> ToolResult)? = null,
     private val actionDelay: () -> Long = { 0L },
-    private val forgetConversation: () -> Unit = {}
+    private val forgetConversation: () -> Unit = {},
+    private val isToolAllowed: (String) -> Boolean = { true }
 ) {
     private val actuation = Mutex()
     private val skillFor = skills.flatMap { s -> s.tools.map { it to s } }.toMap()
@@ -151,6 +152,12 @@ class ToolRouter(
     suspend fun operatorAct(name: String, args: JsonObject): ToolResult {
         val call = ToolCall("operator", name, args)
         val started = clock()
+        if (!isToolAllowed(name)) {
+            val blocked = permissionBlocked(name)
+            ledger.record("op:$name", blocked.status.wire, ledgerArgs(call))
+            recordActivity(name, blocked)
+            return blocked.copy(now = activity.now())
+        }
         val r = try {
             withTimeout(timeoutMs) {
                 if (name in ACTUATING) actuation.withLock { checkThenAct(call) } else route(call)
@@ -194,7 +201,13 @@ class ToolRouter(
         onResolved(id)
     }
 
+    private fun permissionBlocked(tool: String): ToolResult {
+        val group = ToolPermissionGroup.groupFor(tool)?.title ?: "this tool"
+        return ToolResult.blocked("Turned off in Tool Permissions ($group). Enable it in Settings › Agent & automation to allow it.")
+    }
+
     private suspend fun guarded(call: ToolCall): ToolResult = try {
+        if (!isToolAllowed(call.name)) return permissionBlocked(call.name)
         // A batch is many actions in one call, so it gets its own, longer budget.
         withTimeout(if (call.name == "do_steps") BATCH_MS else timeoutMs) { route(call) }
     } catch (e: TimeoutCancellationException) {
