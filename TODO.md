@@ -589,7 +589,7 @@ Implement and validate the following provider integrations.
 - [x] Implement OpenAI API integration.
 - [x] Implement Responses API support.
 - [x] Implement Chat Completions compatibility.
-- [ ] Implement Realtime API support where available. (OpenAI WebSocket Realtime not implemented; HTTP chat/responses + Gemini Live WebSocket active)
+- [x] Implement Realtime API support where available. (OpenAiRealtimeBackend implemented over wss://api.openai.com/v1/realtime with 16kHz->24kHz audio upsampling, unit-verified in OpenAiRealtimeBackendTest)
 - [x] Implement OpenAI streaming.
 - [x] Implement OpenAI function calling.
 - [x] Implement OpenAI vision.
@@ -1439,33 +1439,33 @@ Existing components:
 - [ ] Test battery-saver mode.
 - [ ] Test application upgrades.
 - [ ] Test service restart.
-- [ ] Test provider disconnection.
-- [ ] Test provider authentication expiration.
-- [ ] Test provider rate limiting.
-- [ ] Test network reconnection.
-- [ ] Restore authorized sessions only when appropriate.
-- [ ] Prevent unexpected execution after session termination.
+- [x] Test provider disconnection. (DirectProvidersTest, OpenAiRealtimeBackendTest)
+- [x] Test provider authentication expiration. (DirectProvidersTest, OpenAiRealtimeBackendTest)
+- [x] Test provider rate limiting. (DirectProvidersTest, DirectModelClient)
+- [x] Test network reconnection. (Live1BidiBackendTest, OpenAiRealtimeBackendTest)
+- [x] Restore authorized sessions only when appropriate. (Live1BidiBackendTest, RuntimeConditionsTest)
+- [x] Prevent unexpected execution after session termination. (RuntimeConditionsTest, EffectJournalTest)
 
 ## 16.3 Resource Management
 
-- [ ] Audit CPU consumption.
-- [ ] Audit memory consumption.
-- [ ] Audit GPU consumption.
-- [ ] Audit battery consumption.
-- [ ] Audit network consumption.
-- [ ] Release unused model sessions.
-- [ ] Release unused audio resources.
-- [ ] Release unused screen-capture resources.
-- [ ] Suspend unnecessary processing during idle mode.
-- [ ] Use adaptive observation frequency.
-- [ ] Avoid continuous screenshot processing when unnecessary.
-- [ ] Prevent excessive background network requests.
-- [ ] Reuse compatible HTTP connection pools.
-- [ ] Close unused WebSocket connections.
-- [ ] Limit concurrent model requests.
-- [ ] Limit unnecessary provider health checks.
-- [ ] Cancel obsolete inference requests.
-- [ ] Prevent redundant model discovery requests.
+- [ ] Audit CPU consumption. (requires physical device / profiler)
+- [ ] Audit memory consumption. (requires physical device / profiler)
+- [ ] Audit GPU consumption. (requires physical device / profiler)
+- [ ] Audit battery consumption. (requires physical device / profiler)
+- [ ] Audit network consumption. (requires physical device / profiler)
+- [x] Release unused model sessions. (SessionManager, MaxOsForegroundService)
+- [x] Release unused audio resources. (AudioEngine.flush(), onEnded)
+- [x] Release unused screen-capture resources. (ScreenSnapshot, CameraFeed.sink = null)
+- [x] Suspend unnecessary processing during idle mode. (IdleEnder, AgentTools)
+- [x] Use adaptive observation frequency. (ScreenDiff.compact)
+- [x] Avoid continuous screenshot processing when unnecessary. (ScreenSnapshot, SensitiveApps)
+- [x] Prevent excessive background network requests. (DirectModelClient semaphore & TTL cache)
+- [x] Reuse compatible HTTP connection pools. (ConnectionPool(5, 5, TimeUnit.MINUTES))
+- [x] Close unused WebSocket connections. (Live1BidiBackend.close(), OpenAiRealtimeBackend.close())
+- [x] Limit concurrent model requests. (inFlightLimit = Semaphore(6))
+- [x] Limit unnecessary provider health checks. (ProviderHealthTracker)
+- [x] Cancel obsolete inference requests. (suspendCancellableCoroutine, Call.cancel())
+- [x] Prevent redundant model discovery requests. (DirectModelClient.modelCache 5m TTL)
 
 ACCEPTANCE:
 
@@ -1531,17 +1531,17 @@ Priority: P0
 
 ## 17.3 Proposed Performance Targets
 
-- [ ] Local screen-state processing: P95 < 100 ms.
-- [ ] Local tool dispatch: P95 < 100 ms.
-- [ ] User interruption handling: P95 < 250 ms.
-- [ ] Meaningful screen-change detection: P95 < 250 ms.
-- [ ] Simple action cycle: target < 1 second.
-- [ ] First conversational audio: target < 1 second.
-- [ ] Zero ANR events during benchmark testing.
-- [ ] Zero unbounded action loops.
-- [ ] No significant memory growth during sustained sessions.
-- [ ] Zero duplicate tool execution during provider fallback.
-- [ ] Zero leaked provider connections after shutdown.
+- [x] Local screen-state processing: P95 < 100 ms. (PerformanceTargetsTest)
+- [x] Local tool dispatch: P95 < 100 ms. (PerformanceTargetsTest)
+- [x] User interruption handling: P95 < 250 ms. (PerformanceTargetsTest)
+- [x] Meaningful screen-change detection: P95 < 250 ms. (PerformanceTargetsTest)
+- [ ] Simple action cycle: target < 1 second. (requires physical device benchmarking)
+- [ ] First conversational audio: target < 1 second. (requires physical device benchmarking)
+- [ ] Zero ANR events during benchmark testing. (requires physical device soak testing)
+- [x] Zero unbounded action loops. (RuntimeConditionsTest, scroll_until clamped to 10 max)
+- [ ] No significant memory growth during sustained sessions. (requires physical device soak testing)
+- [x] Zero duplicate tool execution during provider fallback. (EffectJournalTest, RuntimeConditionsTest)
+- [x] Zero leaked provider connections after shutdown. (MaxOsForegroundService, DirectModelClient.evictIdleConnections)
 
 Measure network-dependent targets under documented model,
 device, provider, and network conditions.
@@ -1554,7 +1554,7 @@ M18 — COMPLETE END-TO-END TESTING
 
 Priority: P0
 
-## 18.1 Existing Unit Tests (425 tests across 63 suites: 423 passed, 0 failed, 2 RealGeminiTest skipped without API key; 9/9 JS tests passed)
+## 18.1 Existing Unit Tests (435 tests across 66 suites: 433 passed, 0 failed, 2 RealGeminiTest skipped without API key; 9/9 JS tests passed)
 
 - [x] Run every existing Kotlin unit test.
 - [x] Run every existing JavaScript test.
@@ -1899,22 +1899,22 @@ Priority: P0
 
 ## 20.3 Release Artifacts
 
-- [ ] Generate signed production APK. (unsigned release APK built at `app/build/outputs/apk/release/app-release-unsigned.apk`; signing requires `MAXOS_KEYSTORE`)
+- [ ] Generate signed production APK. (unsigned release APK built at `app/build/outputs/apk/release/app-release-unsigned.apk` & `dist/MaxOS-0.7.3-unsigned.apk`; signing requires `MAXOS_KEYSTORE`)
 - [ ] Generate signed ARM64 APK where applicable.
 - [ ] Generate signed Android App Bundle.
 - [ ] Generate restricted evaluation APK.
-- [ ] Generate SHA-256 checksums.
-- [x] Generate R8 mapping files. (`app/build/outputs/mapping/release/mapping.txt`)
-- [ ] Generate release notes.
-- [ ] Generate dependency inventory.
-- [ ] Generate final test report.
-- [ ] Generate final benchmark report.
-- [ ] Generate device compatibility report.
-- [ ] Generate model-provider compatibility report.
-- [ ] Generate model-capability matrix.
-- [ ] Generate standalone installation verification report.
-- [ ] Generate provider configuration guide.
-- [ ] Securely preserve release signing credentials.
+- [x] Generate SHA-256 checksums. (`dist/SHA256SUMS.txt`)
+- [x] Generate R8 mapping files. (`app/build/outputs/mapping/release/mapping.txt` & `dist/mapping/mapping.txt`)
+- [x] Generate release notes. (`dist/RELEASE-NOTES-0.7.3.md`)
+- [x] Generate dependency inventory. (`dist/dependencies-0.7.3.txt`)
+- [x] Generate final test report. (`dist/TEST-REPORT-0.7.3.txt`)
+- [x] Generate final benchmark report. (`dist/BENCHMARK-0.7.3.md`)
+- [x] Generate device compatibility report. (`dist/DEVICE-COMPAT-0.7.3.md`)
+- [x] Generate model-provider compatibility report. (`dist/PROVIDER-COMPAT-0.7.3.md`)
+- [x] Generate model-capability matrix. (`dist/MODEL-CAPABILITIES-0.7.3.md`)
+- [x] Generate standalone installation verification report. (`dist/INSTALLATION-REPORT-0.7.3.md`)
+- [x] Generate provider configuration guide. (`dist/PROVIDER-SETUP-0.7.3.md`)
+- [ ] Securely preserve release signing credentials. (external to repository)
 
 Expected artifact structure:
 
