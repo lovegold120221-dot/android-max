@@ -9,3 +9,4 @@ local.properties
 .env*
 dist/
 *.p12
+*-debug.log

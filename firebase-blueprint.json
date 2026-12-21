@@ -1,0 +1,87 @@
+{
+  "entities": {
+    "CloudNote": {
+      "title": "CloudNote",
+      "description": "A user-authored memory note synced privately across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "text": {
+          "type": "string",
+          "description": "Note body text (1..500 characters)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["general", "preference", "contact", "fact"],
+          "description": "Category tag for organizing notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp; clients must submit FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last update timestamp; clients must submit FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "text", "category", "createdAt", "updatedAt"]
+    },
+    "CloudRoutine": {
+      "title": "CloudRoutine",
+      "description": "A user-authored automation routine synced privately across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "name": {
+          "type": "string",
+          "description": "Short routine name (1..80 characters)."
+        },
+        "steps": {
+          "type": "array",
+          "description": "Bounded list of up to 25 ordered step instructions."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional summary description (up to 300 characters)."
+        },
+        "aiSummary": {
+          "type": "string",
+          "description": "Optional concise assistant-generated summary (up to 500 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp; clients must submit FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last update timestamp; clients must submit FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "name", "steps", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/notes/{noteId}": {
+      "schema": {
+        "$ref": "#/entities/CloudNote"
+      },
+      "description": "Per-user synced memory notes isolated strictly to the authenticated owner."
+    },
+    "/users/{userId}/routines/{routineId}": {
+      "schema": {
+        "$ref": "#/entities/CloudRoutine"
+      },
+      "description": "Per-user synced automation routines isolated strictly to the authenticated owner."
+    }
+  }
+}

@@ -98,6 +98,7 @@ fun SettingsScreen(
     onOpenStudio: () -> Unit = {},
     onOpenVault: () -> Unit = {},
     onOpenBrains: () -> Unit = {},
+    onOpenCloud: () -> Unit = {},
     onShutdown: () -> Unit = {},
     onOpenObserver: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -274,6 +275,10 @@ fun SettingsScreen(
             LinkRow("Max Browser", "Websites Max can read and drive") { onOpenBrowser() }
             LinkRow("Max Vault", "Passwords saved on this phone") { onOpenVault() }
             LinkRow("Brains", "Models for Operator, Vision, Studio and Coding") { onOpenBrains() }
+            LinkRow(
+                com.maxos.app.cloud.CloudCopy.SETTINGS_ROW_TITLE,
+                com.maxos.app.cloud.CloudCopy.SETTINGS_ROW_SUBTITLE
+            ) { onOpenCloud() }
         }
         Section("Create") {
             LinkRow("Max Studio", "Draw, 3D, images, documents and code") { onOpenStudio() }

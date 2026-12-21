@@ -56,6 +56,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.maxos.app.cloud.configureAppCheck(this, intent)
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
         if (Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener(::shrinkIntoOrb)
@@ -237,6 +238,7 @@ class MainActivity : ComponentActivity() {
                 onOpenStudio = { studioOpen = true },
                 onOpenVault = { page = Page.VAULT },
                 onOpenBrains = { page = Page.BRAINS },
+                onOpenCloud = { page = Page.CLOUD },
                 onOpenObserver = { page = Page.OBSERVER },
                 onShutdown = {
                     setWakeWord(false)
@@ -253,6 +255,9 @@ class MainActivity : ComponentActivity() {
         } else if (page == Page.BRAINS) {
             BackHandler { page = Page.SETTINGS }
             BrainsScreen { page = Page.SETTINGS }
+        } else if (page == Page.CLOUD) {
+            BackHandler { page = Page.SETTINGS }
+            CloudSyncScreen { page = Page.SETTINGS }
         } else if (page == Page.OBSERVER) {
             BackHandler { page = Page.SETTINGS }
             ObserverScreen { page = Page.SETTINGS }
@@ -415,4 +420,4 @@ class MainActivity : ComponentActivity() {
     private fun notificationsGranted() = Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)
 }
 
-private enum class Page { HOME, SETTINGS, USAGE, NOTES, ABOUT, LEGAL, DIAGNOSTICS, STUDIO, VAULT, BRAINS, OBSERVER }
+private enum class Page { HOME, SETTINGS, USAGE, NOTES, ABOUT, LEGAL, DIAGNOSTICS, STUDIO, VAULT, BRAINS, CLOUD, OBSERVER }
