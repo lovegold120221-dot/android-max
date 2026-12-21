@@ -1,6 +1,6 @@
 # Max OS
 
-A voice-operated Android agent with phone control, Max Browser, Gmail, Vault, OpenCode model gateway, Studio, coding sandboxes, and production hardening — **pure Kotlin + Jetpack Compose**, minSdk 26, targetSdk 35.
+A voice-operated Android agent with phone control, Max Browser, Gmail, Vault, direct multi-provider AI routing, Studio, standalone code sandboxes, and production hardening — **pure Kotlin + Jetpack Compose**, minSdk 26, targetSdk 35.
 
 The spec and roadmap are in [TODO.md](TODO.md).
 
@@ -38,14 +38,14 @@ The spec and roadmap are in [TODO.md](TODO.md).
 | **Share screen** | On Android 11+, choose Share screen and confirm, then switch apps. The red dot marks sharing. Changed screenshots and on-device OCR (ML Kit) are sent about every 2 s for at most 5 minutes. Private screens are skipped. End share stops the feed. Camera is separate. |
 | **Guide** | With Action trail enabled, ask Max to point out a visible control. A temporary outline and short hint appear without tapping. Under Settings → Working together, adjust the pause before actions or save custom instructions for future unlocked sessions. |
 | **Continue a voice conversation** | Unlocked voice sessions keep recent turns, a short summary, paused task descriptions and a resumption handle encrypted on this phone. Text-started sessions skip this store. **Clear conversation** ends the associated voice session and deletes its local history. Auto-clear is checked when starting an unlocked voice session. Approvals never carry over. |
-| **Code & Studio** | Build/fixed code with coding sub-model via gateway `BrainRole.CODING`. Open a code project in Max Studio. Run/Test code in sandbox (Web/Termux/Python). Export as zip or share. |
+| **Code & Studio** | Build and repair code projects with `BrainRole.CODING`, inspect in Max Studio, run/test inside `StandaloneCodeSandbox` + `WebSandbox`, and export as ZIP. Zero external Termux/SSH dependencies. |
 | **Vault** | BiometricPrompt gate, secure input sheet, reveal/clipboard expiry, SAF CSV preview/import/delete source, encrypted export UI, FLAG_SECURE. |
-| **Gmail** | Installed-app OAuth 2.0 with PKCE (no client secret). Encrypted `TokenStore`. One-time verifier/state. Redirect `com.maxos.app:/oauth2redirect`. Token refresh/retry on 401. Best-effort revocation. Attachment staging store (app-private, safe names, 8 MB/5 files). Multipart drafts. `email_send` always `Step.Ask` with recipient/subject read aloud. |
+| **Gmail** | Installed-app OAuth 2.0 with PKCE (no client secret). Encrypted `TokenStore`. One-time verifier/state. Redirect `com.maxos.app:/oauth2redirect`. Token refresh/retry on 401. Best-effort revocation. Attachment staging store (app-private, safe names, 8 MB/5 files). Multipart drafts. `email_send` always `Step.Ask` with recipient/subject read aloud and idempotency tracked in `EffectJournal`. |
 | **Browser** | Multi-WebView `BrowserSession` (up to 5 tabs, cookie jar, auto-inject fixed `agent.js`, renderer-gone recovery, SSL cancel). Async `evaluateJavascript` bridge. Encrypted browser stores. Auto-hide address chrome. History overlay. Caption/activity chip. DuckDuckGo search. |
-| **OpenCode gateway** | Model gateway via Termux; provider keys stay in OpenCode. Non-voice roles route via `BrainRole`/`ModelRoles`/`RoleRouting`. Unknown price is paid. Model switch/quota events recorded in Ledger without secrets. |
+| **Direct Model Providers** | 15 built-in HTTPS/OpenAI-compatible presets (OpenRouter, OpenAI, Gemini, Anthropic, Grok, Groq, DeepSeek, Mistral, Qwen Intl/CN/US, Moonshot Kimi, Z.AI GLM, MiniMax, MOSS, Max Live, Custom) plus multi-profile custom LAN endpoints (Ollama, LM Studio, llama.cpp, vLLM, MLX, LiteLLM). Keystore-encrypted API keys, strict capability matching across 11 `BrainRole`s, Free-Only budget enforcement, circuit-breaker failover, and per-provider latency/token telemetry. |
 | **Studio** | Max's own canvas, offline and JSON-only (the model never sends code). Drawings appear stroke by stroke (`studio_draw`, fix with `studio_edit`, check with `studio_look`); 3D scenes pop in and rotate under your finger (three.js bundled, GLB export); AI images reveal sketch → block-in → paint and are tagged "Made with AI"; documents, sheets (working formulas) and slides save as real DOCX, XLSX, PPTX, PDF or CSV on the phone, or to Drive as Google Docs/Sheets/Slides. Files go to Pictures, Documents or Download › Max Studio. |
 | **GameRunner** | Vision + touch in slow/turn-based games. Model perceives via `look_at_screen` and issues `tap_xy`/`swipe` actions. Progress reported as Max OS updates; user can say "stop" to cancel. |
-| **Capability Observer** | Developer tool, locked by default (Settings → Developer). With a short-lived code gate, it silently notes when a request ends in "I can't" or a tool fails, and records the gap locally in SQLite — nothing is sent or changed during the conversation. The report lists gaps by priority and status with a history, so you can decide what to build next. |
+| **Capability Observer** | Developer tool, locked by default (Settings → Developer). With a short-lived code gate, it silently notes when a request ends in "I can't" or a tool fails, records gaps locally in SQLite with configurable retention (7d / 30d / 90d / indefinite), and exports plain-text or structured JSON reports. |
 | **Phone control** | Accessibility service driven. Press rules (accessibility/permissions/payment/delete/account/send) from `safety_rules.json`. ConfirmationBroker security boundary: `confirm_action` passes only if user's recent transcript contains explicit yes. Approve tap holds for payments/transfers. |
 | **Safety** | SafetyGuard: block wins over hold. Rules in `res/raw/safety_rules.json`; one unit test per rule id lives in `SafetyRulesTest`. Hold for confirmation: payments/transfers/purchases; send/post in messaging/mail/social apps; delete/uninstall/reset/clear data; account & security settings; typing into password/OTP fields. |
 | **Ledger** | Action ring buffer (200; redacted args, no screen or typed text in release). Usage + cost per session/day/month. |
@@ -55,50 +55,15 @@ The spec and roadmap are in [TODO.md](TODO.md).
 
 ---
 
-## Termux + OpenCode Gateway (Advanced)
+## Direct Model Providers (No Termux Required)
 
-> **Note:** The OpenCode gateway via Termux is an **optional advanced feature**. If Termux is not installed or the gateway is unavailable, the app automatically falls back to the built-in `GeminiTextBrain` — all core voice agent functionality works without it.
+Max OS ships completely standalone with direct HTTPS routing (`brains/DirectModelClient.kt`, `DirectModelRouter.kt`):
 
-### Manual Setup (Required for Gateway Features)
+- **15 Presets + Unlimited Custom Profiles**: OpenRouter, OpenAI (`/chat/completions` & `/responses`), Gemini, Anthropic, Grok, Groq, DeepSeek, Mistral, Qwen (Intl/China/US), Moonshot, Z.AI, MiniMax, MOSS, Max Live, and Custom OpenAI-compatible servers (Ollama, LM Studio, llama.cpp, vLLM, MLX, LiteLLM).
+- **Security**: API keys are saved strictly in Android Keystore-backed `EncryptedSharedPreferences`, sent only in headers (`Authorization`, `x-api-key`, `x-goog-api-key`, or custom auth header), validated against HTTPS / LAN-only URL rules, and redacted from errors and telemetry.
+- **Reliability & Telemetry**: Strict `RoleRouting` capability contracts across 11 `BrainRole`s, strict **Free-Only** budget enforcement, per-provider `ProviderHealthTracker` circuit breaker with bounded exponential backoff, ordered multi-provider fallback, and P50/P95/P99 latency + token telemetry in `ProviderUsageStore`.
 
-To use the OpenCode gateway (model routing, quota management, coding sub-model), you must set up Termux on your Android device:
-
-| Step | Action |
-|---|---|
-| **1. Install Termux** | Termux is not included with Android. Install from [F-Droid](https://f-droid.org/packages/com.termux/) or the Google Play Store (package name: `com.termux`). |
-| **2. Install OpenCode in Termux** | In Termux run `pkg install opencode`. The Termux package supplies `opencode` on aarch64 and x86_64; this is the command Max copies when Termux is missing. |
-| **3. Start the OpenCode server** | In Termux: `opencode serve --hostname 127.0.0.1 --port 4096` <br><br>Or: `opencode serve` (defaults to 127.0.0.1:4096) |
-| **4. Grant needed permissions** | Termux may ask for storage/access permissions. Accept them so the bootstrap script can operate. |
-| **5. (Optional) PIN the APK checksum** | Set `TERMUX_APK_SHA256` Gradle property to verify the Termux APK hash, or leave empty to disable verification. |
-
-### How It Works
-
-- The app (`Termux.kt`, `GatewayRuntime.kt`) sends a `RUN_COMMAND` intent to Termux to start the OpenCode server
-- The server listens on `127.0.0.1:4096` and handles `code_task`, `code_run`, `code_test`, etc. via the gateway
-- If the server is unavailable, `GatewayOperatorBrain` falls back to `GeminiTextBrain` with reduced capabilities (no model routing, no quota tracking)
-- The `OPENCODE_SERVER_PASSWORD` is stored in Android Keystore via `SecureApiKeyStore`
-
-### If You Don't Want to Use the Gateway
-
-- Simply ignore these steps — the app works fully with the built-in text model
-- All voice agent features (phone control, browser, Gmail, Studio, Vault, GameRunner) work without OpenCode gateway
-- The gateway only adds: coding sub-model routing, model switching on quota, and advanced studio capabilities
-
-### Troubleshooting
-
-| Problem | Likely Cause | Fix |
-|---|---|---|
-| `"OpenCode is not reachable. Start it in termux first."` | Termux/OpenCode server not running | Open Termux, run `opencode serve` |
-| `Verification failed: pinned APK SHA-256 mismatch` | Termux APK hash doesn't match build config | Either omit `-PtermuxApkSha256` or provide the correct 64-char hash |
-| `Missing server password` | Session never started | Run `opencode serve` at least once; the app stores the password after first start |
-| `opencode: command not found` | OpenCode not installed in Termux | Run `pkg install opencode` in Termux |
-
-### Security Notes
-
-- The OpenCode server runs **locally** on the device via Termux — no data leaves the phone
-- Provider API keys stay in Android Keystore; the gateway only forwards prompts/reponses
-- The bootstrap script (`opencode-bootstrap.sh`) is shipped with the app and **never** has model or network content appended
-- Fallback to `GeminiTextBrain` is automatic if the gateway is unavailable — no action required by the user
+See [docs/development.md](docs/development.md) and [docs/agent-release.md](docs/agent-release.md) for architecture and release details.
 
 ---
 

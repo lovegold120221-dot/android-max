@@ -140,7 +140,12 @@ object ObserverHub {
     }
 
     @Synchronized
-    fun ledger(context: Context): CapabilityLedger = ledger ?: CapabilityLedger(SqliteCapabilityDb(context)).also { ledger = it }
+    fun ledger(context: Context): CapabilityLedger = ledger ?: CapabilityLedger(SqliteCapabilityDb(context)).also {
+        it.pruneOlderThan(com.maxos.app.storage.AgentSettings(context).observerRetentionDays)
+        ledger = it
+    }
+
+    fun prune(context: Context): Int = ledger(context).pruneOlderThan(com.maxos.app.storage.AgentSettings(context).observerRetentionDays)
 
     @Synchronized
     fun access(context: Context): ObserverAccess = gate ?: run {

@@ -6,6 +6,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /** Storage for capability records and their history. [SqliteCapabilityDb] on the phone, a map in tests. */
 interface CapabilityDb {
@@ -17,6 +22,7 @@ interface CapabilityDb {
     fun addEvent(e: CapabilityEvent)
     fun events(rowId: Long): List<CapabilityEvent>
     fun clear()
+    fun pruneOlderThan(cutoffMs: Long): Int = 0
 }
 
 /**
@@ -110,6 +116,16 @@ class CapabilityLedger(private val db: CapabilityDb, private val clock: () -> Lo
         bump()
     }
 
+    /** Deletes records older than [retentionDays]; <= 0 disables pruning and returns 0. */
+    @Synchronized
+    fun pruneOlderThan(retentionDays: Int): Int {
+        if (retentionDays <= 0) return 0
+        val cutoffMs = clock() - retentionDays.toLong() * DAY_MS
+        val deleted = db.pruneOlderThan(cutoffMs)
+        if (deleted > 0) bump()
+        return deleted
+    }
+
     fun records(): List<CapabilityRecord> = sorted(db.all())
 
     fun events(rowId: Long) = db.events(rowId)
@@ -134,6 +150,7 @@ class CapabilityLedger(private val db: CapabilityDb, private val clock: () -> Lo
         private const val SIMILAR = 0.6
         private const val RAISE_AT = 3
         private const val RAISE_AGAIN_AT = 10
+        private const val DAY_MS = 86_400_000L
 
         /** Unresolved first by priority and occurrences, then the closed ones, newest first. */
         fun sorted(list: List<CapabilityRecord>): List<CapabilityRecord> {
@@ -146,9 +163,11 @@ class CapabilityLedger(private val db: CapabilityDb, private val clock: () -> Lo
     }
 }
 
-/** The plain-text engineering report, generated from the records every time. */
+/** The plain-text and structured JSON engineering reports, generated from the records every time. */
 object CapabilityReport {
     const val FILE_NAME = "max-capability-observations.txt"
+    const val JSON_FILE_NAME = "max-capability-observations.json"
+    private val jsonFormatter = Json { prettyPrint = true }
     private val RULE = "=".repeat(60)
 
     fun render(records: List<CapabilityRecord>, observerStatus: String, now: Long): String {
@@ -190,6 +209,45 @@ object CapabilityReport {
         sb.append("END OF REPORT\n")
         sb.append(RULE).append('\n')
         return sb.toString()
+    }
+
+    fun renderJson(records: List<CapabilityRecord>, observerStatus: String, now: Long): String {
+        val sorted = CapabilityLedger.sorted(records)
+        val obj = buildJsonObject {
+            put("generatedAt", CapabilityLedger.stamp(now))
+            put("generatedAtMs", now)
+            put("observerStatus", observerStatus)
+            put("totalGaps", sorted.size)
+            put("openGaps", sorted.count { it.status.unresolved })
+            put("resolvedGaps", sorted.count { it.status == GapStatus.RESOLVED || it.status == GapStatus.VERIFIED })
+            put("dismissedGaps", sorted.count { it.status == GapStatus.DISMISSED })
+            putJsonArray("records") {
+                for (r in sorted) {
+                    addJsonObject {
+                        put("id", r.id)
+                        put("capabilityKey", r.capabilityKey)
+                        put("title", r.title)
+                        put("category", r.category.name)
+                        put("priority", r.priority.name)
+                        put("priorityLabel", r.priority.label)
+                        put("status", r.status.name)
+                        put("userRequest", r.userRequest)
+                        put("maxResponseSummary", r.maxResponseSummary)
+                        put("missingCapability", r.missingCapability)
+                        put("rootCause", r.rootCause ?: "Not established.")
+                        put("rootCauseVerified", r.rootCauseVerified)
+                        put("requiredComponent", r.requiredComponent)
+                        put("recommendedImplementation", r.recommendedSolution)
+                        put("affectedPlatform", r.affectedPlatform)
+                        put("occurrenceCount", r.occurrenceCount)
+                        put("firstDetectedAt", CapabilityLedger.stamp(r.firstDetectedAt))
+                        put("lastDetectedAt", CapabilityLedger.stamp(r.lastDetectedAt))
+                        r.resolutionNotes?.let { put("resolutionNotes", it) }
+                    }
+                }
+            }
+        }
+        return jsonFormatter.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), obj)
     }
 
     private fun field(sb: StringBuilder, name: String, value: String) {

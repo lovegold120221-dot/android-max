@@ -55,28 +55,26 @@ class CloudAiService {
         )
     )
 
-    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
+    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel = Firebase.ai.generativeModel(
+        modelName = modelName,
+        generationConfig = generationConfig {
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
             }
-        )
+        }
+    )
 
-    private fun createSummaryModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = summarySchema
-                maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
+    private fun createSummaryModel(modelName: String, level: ThinkingLevel): GenerativeModel = Firebase.ai.generativeModel(
+        modelName = modelName,
+        generationConfig = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = summarySchema
+            maxOutputTokens = 4096
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
             }
-        )
+        }
+    )
 
     private val primaryModel by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW) }
     private val fallbackModel by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL) }

@@ -30,9 +30,9 @@ class CloudRepository(private val db: FirebaseFirestore) {
 
     private val auth = Firebase.auth
 
-    private fun requireUserId(): String =
-        auth.currentUser?.uid?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+    private fun requireUserId(): String = checkNotNull(auth.currentUser?.uid?.takeIf { it.isNotBlank() }) {
+        "User must be signed in with Google before accessing Firestore."
+    }
 
     private fun notesCollection(uid: String) = db.collection("users").document(uid).collection("notes")
     private fun routinesCollection(uid: String) = db.collection("users").document(uid).collection("routines")

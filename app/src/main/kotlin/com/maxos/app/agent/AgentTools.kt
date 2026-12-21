@@ -53,7 +53,9 @@ class AgentTools(
     observerLedger: CapabilityLedger? = null,
     observerModel: () -> Boolean = { true },
     onObserverStatus: (ObserverStatus) -> Unit = {},
-    isToolAllowed: (String) -> Boolean = { true }
+    observerClassify: (suspend (String) -> String)? = null,
+    isToolAllowed: (String) -> Boolean = { true },
+    effectJournal: EffectJournal? = null
 ) : SessionTools {
     private val broker = ConfirmationBroker(clock)
     private val ledger = Ledger(clock)
@@ -64,7 +66,7 @@ class AgentTools(
     private val observer = observerLedger?.let { l ->
         CapabilityObserver(
             ledger = l,
-            classify = { prompt -> brain.decide(prompt, null) },
+            classify = observerClassify ?: { prompt -> brain.decide(prompt, null) },
             useModel = observerModel,
             conversationId = java.util.UUID.randomUUID().toString(),
             paused = { locked() || activity.state.value.privateScreen },
@@ -115,7 +117,8 @@ class AgentTools(
             conversation?.clear()
             memory?.beginSession()
         },
-        isToolAllowed = isToolAllowed
+        isToolAllowed = isToolAllowed,
+        effectJournal = effectJournal
     ).also { operator.router = it }
 
     private var saved = conversation?.activity() ?: SavedActivity()

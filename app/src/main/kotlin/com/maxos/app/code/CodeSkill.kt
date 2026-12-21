@@ -66,7 +66,6 @@ object CodeHolder {
 class CodeSkill(
     private val runner: CodeRunner,
     private val store: CodeProjectStore,
-    private val termuxRunner: TermuxRunner,
     private val export: suspend (CodeProject) -> String? = { null },
     private val share: suspend (CodeProject) -> Boolean = { false },
     private val openScreen: () -> Unit = {}
@@ -93,11 +92,12 @@ class CodeSkill(
                     return failed("That file isn't in the project.")
                 }
                 val sandbox = when (a["sandbox"]) {
-                    null -> sandboxFor(project.kind, termuxRunner)
+                    null -> sandboxFor(project.kind)
                     "web" -> WebSandbox()
-                    "python" -> TermuxSandbox(termuxRunner, "python")
-                    "linux" -> TermuxSandbox(termuxRunner, "shell")
-                    else -> return failed("Use web, python or linux.")
+                    "python" -> StandaloneCodeSandbox("python")
+                    "node" -> StandaloneCodeSandbox("node")
+                    "linux", "shell" -> StandaloneCodeSandbox("shell")
+                    else -> return failed("Use web, python, node, shell or linux.")
                 }
                 Step.Ask("Run \"${project.name}\" in the ${sandboxKindLabel(sandbox)} sandbox?") {
                     val result = sandbox.run(project, file, a["args"].orEmpty())
@@ -112,7 +112,7 @@ class CodeSkill(
             "code_test" -> {
                 val ref = a["project"] ?: return failed("Missing project.")
                 val project = store.find(ref) ?: return failed("No project \"$ref\".")
-                val sandbox = sandboxFor(project.kind, termuxRunner)
+                val sandbox = sandboxFor(project.kind)
                 Step.Ask("Run tests for \"${project.name}\"?") {
                     val result = sandbox.test(project)
                     if (result.ok && sandbox is WebSandbox) {
@@ -172,7 +172,7 @@ class CodeSkill(
 
     private fun sandboxKindLabel(sandbox: CodeSandbox): String = when (sandbox) {
         is WebSandbox -> "web"
-        is TermuxSandbox -> if (sandbox.kind == "python") "Python" else "Linux"
+        is StandaloneCodeSandbox -> sandbox.kind
         else -> "code"
     }
 

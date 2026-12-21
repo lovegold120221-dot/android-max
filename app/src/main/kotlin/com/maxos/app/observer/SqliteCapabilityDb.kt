@@ -105,6 +105,15 @@ class SqliteCapabilityDb(context: Context) :
         }
     }
 
+    override fun pruneOlderThan(cutoffMs: Long): Int {
+        var removed = 0
+        writableDatabase.transaction {
+            delete(EVENTS, "capability_id IN (SELECT id FROM $TABLE WHERE last_detected_at < ?)", arrayOf(cutoffMs.toString()))
+            removed = delete(TABLE, "last_detected_at < ?", arrayOf(cutoffMs.toString()))
+        }
+        return removed
+    }
+
     private inline fun SQLiteDatabase.transaction(block: SQLiteDatabase.() -> Unit) {
         beginTransaction()
         try {

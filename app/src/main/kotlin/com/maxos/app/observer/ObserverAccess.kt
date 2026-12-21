@@ -105,6 +105,11 @@ class ObserverReports(private val access: ObserverAccess, private val ledger: Ca
         return CapabilityReport.render(ledger.records(), status(), clock())
     }
 
+    fun reportJson(s: ObserverSession?): String {
+        check(s)
+        return CapabilityReport.renderJson(ledger.records(), status(), clock())
+    }
+
     fun records(s: ObserverSession?): List<CapabilityRecord> {
         check(s)
         return ledger.records()

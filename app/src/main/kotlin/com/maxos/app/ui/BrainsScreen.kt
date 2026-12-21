@@ -1,5 +1,7 @@
 package com.maxos.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,19 +57,37 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.maxos.app.R
+import com.maxos.app.brains.ApiSpec
 import com.maxos.app.brains.BrainRole
+import com.maxos.app.brains.BrainsCopy
+import com.maxos.app.brains.CircuitState
+import com.maxos.app.brains.CustomProviderProfile
 import com.maxos.app.brains.ModelInfo
+import com.maxos.app.brains.ProviderHealthTracker
 import com.maxos.app.brains.ProviderId
 import com.maxos.app.brains.ProviderSettings
 import com.maxos.app.brains.ProviderStore
+import com.maxos.app.brains.ProviderTarget
 import com.maxos.app.brains.ProviderTestResult
+import com.maxos.app.brains.QwenRegion
+import com.maxos.app.brains.RemoteEndpointPreset
+import com.maxos.app.brains.RoleRouting
 import com.maxos.app.brains.gatewayRuntime
+import java.util.UUID
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 private const val INITIAL_MODEL_LIMIT = 24
 
-/** Direct multi-provider model settings: keys stay encrypted on this phone. */
+private enum class CapFilter(val label: String, val match: (ModelInfo) -> Boolean) {
+    FREE("Free", { it.free && !it.unknownPrice }),
+    VISION("Vision", { it.capabilities?.vision == true }),
+    TOOLS("Tools", { it.capabilities?.tools == true }),
+    REASONING("Reasoning", { it.capabilities?.reasoning == true }),
+    STREAMING("Stream", { it.capabilities?.streaming != false })
+}
+
+/** Direct multi-provider model settings: secrets stay in Keystore encryption on device. */
 @Composable
 fun BrainsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -78,27 +98,28 @@ fun BrainsScreen(onBack: () -> Unit) {
     var models by remember { mutableStateOf(runtime.router.availableModels()) }
     var busy by remember { mutableStateOf(false) }
     var globalMessage by remember { mutableStateOf<String?>(null) }
-    var refreshErrors by remember { mutableStateOf<Map<ProviderId, String>>(emptyMap()) }
+    var refreshErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var query by remember { mutableStateOf("") }
-    var filterProvider by remember { mutableStateOf<ProviderId?>(null) }
+    var filterProviderKey by remember { mutableStateOf<String?>(null) }
+    var activeCapFilter by remember { mutableStateOf<CapFilter?>(null) }
     var showAllModels by remember { mutableStateOf(false) }
+    var freeOnly by remember { mutableStateOf(runtime.providers.freeOnly()) }
 
-    val configured = remember(version) { runtime.providers.configuredProviders() }
+    val configuredTargets = remember(version) { runtime.providers.configuredTargets() }
+    val customProfiles = remember(version) { runtime.providers.customProfiles() }
     val expandedMap = remember {
         mutableStateMapOf<ProviderId, Boolean>().apply {
             val anyReady = runtime.providers.configuredProviders()
-            if (anyReady.isEmpty()) {
-                put(ProviderId.OPENROUTER, true)
-            } else {
-                anyReady.forEach { put(it, true) }
-            }
+            if (anyReady.isEmpty()) put(ProviderId.OPENROUTER, true) else anyReady.forEach { put(it, true) }
         }
     }
 
-    val filteredModels = remember(models, query, filterProvider, version) {
+    val filteredModels = remember(models, query, filterProviderKey, activeCapFilter, freeOnly, version) {
         val q = query.trim().lowercase()
         models.filter { m ->
-            (filterProvider == null || m.provider == filterProvider!!.key) &&
+            (!freeOnly || (m.free && !m.unknownPrice)) &&
+                (filterProviderKey == null || m.provider == filterProviderKey) &&
+                (activeCapFilter == null || activeCapFilter!!.match(m)) &&
                 (q.isEmpty() || m.id.lowercase().contains(q) || m.provider.lowercase().contains(q))
         }
     }
@@ -113,7 +134,7 @@ fun BrainsScreen(onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         ScreenHeader("Brains") { onBack() }
-        Note("Connect providers directly over HTTPS for Operator, Vision, Studio, Coding and summaries. Credentials are encrypted on this phone and never placed in URLs or logs.")
+        Note(BrainsCopy.HEADER_SUMMARY)
 
         // Status summary bar
         Row(
@@ -128,28 +149,29 @@ fun BrainsScreen(onBack: () -> Unit) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (configured.isEmpty()) "No providers active yet" else "${configured.size} of ${ProviderId.entries.size} providers active",
+                    if (configuredTargets.isEmpty()) "No providers active yet" else "${configuredTargets.size} endpoint(s) active",
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (configured.isEmpty()) MaxColors.text else MaxColors.ember
+                    color = if (configuredTargets.isEmpty()) MaxColors.text else MaxColors.ember
                 )
                 Text(
-                    "${models.size} models · ${models.count { runtime.checklist.isApproved(it) }} approved",
+                    "${models.size} models · ${runtime.router.approved(models).size} approved" +
+                        if (freeOnly) " · Free-only" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaxColors.textSecondary
                 )
             }
             TextButton(
-                enabled = !busy && configured.isNotEmpty(),
+                enabled = !busy && configuredTargets.isNotEmpty(),
                 onClick = {
                     scope.launch {
                         busy = true
                         globalMessage = null
                         val res = runtime.router.refreshModels()
-                        refreshErrors = res.errors
+                        refreshErrors = res.errorsByKey
                         models = runtime.router.availableModels()
                         globalMessage = when {
-                            res.errors.isNotEmpty() -> "Updated with ${res.errors.size} provider error(s)."
-                            models.isEmpty() -> "No models returned. Check your saved credentials or custom URL."
+                            res.errorsByKey.isNotEmpty() -> "Updated with ${res.errorsByKey.size} provider error(s)."
+                            models.isEmpty() -> "No models returned. Check saved credentials or URL."
                             else -> "Refreshed ${models.size} models."
                         }
                         version++
@@ -162,12 +184,85 @@ fun BrainsScreen(onBack: () -> Unit) {
 
         globalMessage?.let { Note(it, color = MaxColors.amber) }
 
-        Section("Model providers") {
-            Note("Tap any provider to enter credentials, optional custom endpoint, or default model ID.")
+        Section("Budget & routing") {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(BrainsCopy.FREE_ONLY_TITLE, style = MaterialTheme.typography.titleSmall)
+                    Text(BrainsCopy.FREE_ONLY_DETAIL, style = MaterialTheme.typography.bodySmall, color = MaxColors.textSecondary)
+                }
+                Switch(
+                    checked = freeOnly,
+                    onCheckedChange = {
+                        freeOnly = it
+                        runtime.providers.setFreeOnly(it)
+                        version++
+                    },
+                    modifier = Modifier
+                        .semantics { contentDescription = BrainsCopy.FREE_ONLY_TITLE }
+                        .testTag("free_only_switch")
+                )
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Auto-approve free models", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = runtime.checklist.autoFree(),
+                    onCheckedChange = {
+                        runtime.checklist.setAutoFree(it)
+                        version++
+                    },
+                    modifier = Modifier.semantics { contentDescription = "Auto-approve free models" }
+                )
+            }
+            if (configuredTargets.size > 1) {
+                Text("Fallback priority order (top tried first)", style = MaterialTheme.typography.bodySmall, color = MaxColors.textSecondary)
+                configuredTargets.forEachIndexed { idx, target ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaxColors.menu)
+                            .border(Hairline, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("${idx + 1}. ${target.displayName}", style = MaterialTheme.typography.bodyMedium)
+                        Row {
+                            TextButton(
+                                enabled = idx > 0,
+                                onClick = {
+                                    val keys = configuredTargets.map { it.providerKey }.toMutableList()
+                                    val swapped = keys[idx - 1]
+                                    keys[idx - 1] = keys[idx]
+                                    keys[idx] = swapped
+                                    runtime.providers.setFallbackOrder(keys)
+                                    reloadModels()
+                                }
+                            ) { Text("Up") }
+                            TextButton(
+                                enabled = idx < configuredTargets.lastIndex,
+                                onClick = {
+                                    val keys = configuredTargets.map { it.providerKey }.toMutableList()
+                                    val swapped = keys[idx + 1]
+                                    keys[idx + 1] = keys[idx]
+                                    keys[idx] = swapped
+                                    runtime.providers.setFallbackOrder(keys)
+                                    reloadModels()
+                                }
+                            ) { Text("Down") }
+                        }
+                    }
+                }
+            }
+        }
+
+        Section("Model providers (${ProviderId.entries.size})") {
+            Note(BrainsCopy.SECRET_HINT)
             ProviderId.entries.forEach { preset ->
                 ProviderCard(
                     preset = preset,
                     store = runtime.providers,
+                    healthTracker = runtime.healthTracker,
                     busy = busy,
                     expanded = expandedMap[preset] == true,
                     onToggleExpand = { expandedMap[preset] = !(expandedMap[preset] == true) },
@@ -182,43 +277,101 @@ fun BrainsScreen(onBack: () -> Unit) {
                         val result = runtime.client.testConnection(preset)
                         if (result.ok) {
                             val res = runtime.router.refreshModels()
-                            refreshErrors = res.errors
+                            refreshErrors = res.errorsByKey
                             models = runtime.router.availableModels()
                             version++
                         }
                         busy = false
                         result
+                    },
+                    onTestTools = { model ->
+                        busy = true
+                        val res = runtime.client.testToolCalling(
+                            ProviderTarget.Preset(preset, runtime.providers.settings(preset)),
+                            model
+                        )
+                        busy = false
+                        res
                     }
                 )
             }
         }
 
+        Section("Custom & LAN profiles") {
+            OutlinedButton(
+                enabled = !busy,
+                onClick = {
+                    val id = UUID.randomUUID().toString().take(6)
+                    runtime.providers.saveCustomProfile(
+                        CustomProviderProfile(
+                            id = id,
+                            displayName = "Custom $id",
+                            baseUrl = RemoteEndpointPreset.OLLAMA.baseUrl,
+                            defaultModel = RemoteEndpointPreset.OLLAMA.defaultModel,
+                            enabled = false
+                        )
+                    )
+                    reloadModels()
+                },
+                modifier = Modifier.testTag("add_custom_profile_button")
+            ) { Text(BrainsCopy.ADD_CUSTOM_PROFILE) }
+
+            if (customProfiles.isEmpty()) {
+                Note("Add one or more profiles for Ollama, LM Studio, llama.cpp, vLLM, MLX, LiteLLM, or private gateways.")
+            } else {
+                customProfiles.forEach { profile ->
+                    CustomProfileCard(
+                        profile = profile,
+                        store = runtime.providers,
+                        busy = busy,
+                        onChanged = { explicitModel ->
+                            if (!explicitModel.isNullOrBlank()) {
+                                runtime.checklist.approve(ProviderStore.qualifiedId(profile.providerKey, explicitModel))
+                            }
+                            reloadModels()
+                        },
+                        onTest = { target ->
+                            busy = true
+                            val result = runtime.client.testConnection(target)
+                            if (result.ok) {
+                                val res = runtime.router.refreshModels()
+                                refreshErrors = res.errorsByKey
+                                models = runtime.router.availableModels()
+                                version++
+                            }
+                            busy = false
+                            result
+                        },
+                        onTestTools = { target, model ->
+                            busy = true
+                            val result = runtime.client.testToolCalling(target, model)
+                            busy = false
+                            result
+                        },
+                        onDelete = {
+                            runtime.providers.deleteCustomProfile(profile.id)
+                            reloadModels()
+                        }
+                    )
+                }
+            }
+        }
+
         Section("Models and approval") {
-            val approvedCount = models.count { runtime.checklist.isApproved(it) }
+            val approvedCount = models.count { RoleRouting.isAllowedByBudget(it, runtime.checklist, freeOnly) }
             Text(
-                "Approved $approvedCount of ${models.size} · unknown prices count as paid unless approved",
+                "Allowed $approvedCount of ${models.size} · unknown prices count as paid unless approved",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Auto-approve free models", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = runtime.checklist.autoFree(),
-                    onCheckedChange = {
-                        runtime.checklist.setAutoFree(it)
-                        version++
-                    },
-                    modifier = Modifier.semantics { contentDescription = "Auto-approve free models" }
-                )
-            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    enabled = !busy && configured.isNotEmpty(),
+                    enabled = !busy && configuredTargets.isNotEmpty(),
                     onClick = {
                         scope.launch {
                             busy = true
                             val res = runtime.router.refreshModels()
-                            refreshErrors = res.errors
+                            refreshErrors = res.errorsByKey
                             models = runtime.router.availableModels()
                             globalMessage = if (res.models.isEmpty()) "No models loaded from active providers." else null
                             version++
@@ -229,8 +382,9 @@ fun BrainsScreen(onBack: () -> Unit) {
                 ) { Text("Refresh models") }
             }
             if (refreshErrors.isNotEmpty()) {
-                refreshErrors.forEach { (prov, err) ->
-                    Note("${prov.displayName}: $err", color = MaxColors.error)
+                refreshErrors.forEach { (key, err) ->
+                    val name = ProviderId.byKey(key)?.displayName ?: key
+                    Note("$name: $err", color = MaxColors.error)
                 }
             }
             if (models.isNotEmpty()) {
@@ -244,21 +398,33 @@ fun BrainsScreen(onBack: () -> Unit) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("models_filter_input")
                 )
-                if (configured.size > 1) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CapFilter.entries.forEach { cap ->
+                        FilterChip(
+                            selected = activeCapFilter == cap,
+                            onClick = { activeCapFilter = if (activeCapFilter == cap) null else cap },
+                            label = { Text(cap.label) }
+                        )
+                    }
+                }
+                if (configuredTargets.size > 1) {
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilterChip(
-                            selected = filterProvider == null,
-                            onClick = { filterProvider = null },
+                            selected = filterProviderKey == null,
+                            onClick = { filterProviderKey = null },
                             label = { Text("All") }
                         )
-                        configured.forEach { prov ->
+                        configuredTargets.forEach { target ->
                             FilterChip(
-                                selected = filterProvider == prov,
-                                onClick = { filterProvider = if (filterProvider == prov) null else prov },
-                                label = { Text(prov.displayName) }
+                                selected = filterProviderKey == target.providerKey,
+                                onClick = { filterProviderKey = if (filterProviderKey == target.providerKey) null else target.providerKey },
+                                label = { Text(target.displayName) }
                             )
                         }
                     }
@@ -272,6 +438,7 @@ fun BrainsScreen(onBack: () -> Unit) {
                 ModelRow(
                     model = m,
                     checked = runtime.checklist.isApproved(m),
+                    freeOnlyBlocked = freeOnly && (!m.free || m.unknownPrice),
                     onToggle = { on ->
                         if (on) runtime.checklist.approve(m.id) else runtime.checklist.revoke(m.id)
                         version++
@@ -286,13 +453,16 @@ fun BrainsScreen(onBack: () -> Unit) {
         }
 
         Section("Roles") {
-            Note("Each role uses an approved model from your active providers. Auto picks the cheapest approved capable model.")
+            Note("Only capability-compatible and budget-allowed models appear for each role.")
             BrainRole.entries.forEach { role ->
                 RolePicker(
                     role = role,
                     models = models,
                     selected = runtime.roles.selected(role),
-                    approved = { model -> runtime.checklist.isApproved(model) },
+                    allowed = { model ->
+                        RoleRouting.isAllowedByBudget(model, runtime.checklist, freeOnly) &&
+                            RoleRouting.isCompatible(role, model)
+                    },
                     onSelect = { id ->
                         runtime.roles.set(role, id)
                         version++
@@ -300,7 +470,31 @@ fun BrainsScreen(onBack: () -> Unit) {
                 )
             }
         }
-        Note("If a model hits a rate limit, Max automatically switches to another approved model (up to 5 switches per request) and logs the switch without prompts or secrets. Voice stays on the built-in live connection configured during setup.")
+
+        val providerUsage = remember(version) { runtime.usageStore.byProvider() }
+        Section("Provider usage & latency") {
+            if (providerUsage.isEmpty()) {
+                Note("No requests recorded in this session yet.")
+            } else {
+                providerUsage.forEach { UsageRow(it) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("provider_usage", runtime.usageStore.exportJson()))
+                        globalMessage = "Usage telemetry JSON copied."
+                    }
+                ) { Text("Copy telemetry JSON") }
+                TextButton(
+                    onClick = {
+                        runtime.usageStore.reset()
+                        runtime.healthTracker.reset()
+                        version++
+                    }
+                ) { Text("Reset stats") }
+            }
+        }
     }
 }
 
@@ -308,11 +502,13 @@ fun BrainsScreen(onBack: () -> Unit) {
 private fun ProviderCard(
     preset: ProviderId,
     store: ProviderStore,
+    healthTracker: ProviderHealthTracker,
     busy: Boolean,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onChanged: (explicitModel: String?) -> Unit,
-    onTest: suspend () -> ProviderTestResult
+    onTest: suspend () -> ProviderTestResult,
+    onTestTools: suspend (String?) -> ProviderTestResult
 ) {
     val scope = rememberCoroutineScope()
     val savedSettings = remember(preset) { store.settings(preset) }
@@ -320,13 +516,20 @@ private fun ProviderCard(
     var keyDraft by remember(preset) { mutableStateOf(store.apiKey(preset).orEmpty()) }
     var urlDraft by remember(preset) { mutableStateOf(savedSettings.baseUrl.ifBlank { preset.defaultBaseUrl }) }
     var modelDraft by remember(preset) { mutableStateOf(savedSettings.defaultModel) }
+    var pathDraft by remember(preset) { mutableStateOf(savedSettings.endpointPath) }
+    var authHeaderDraft by remember(preset) { mutableStateOf(savedSettings.authHeaderName) }
+    var headersDraft by remember(preset) { mutableStateOf(ProviderStore.formatCustomHeaders(savedSettings.customHeaders)) }
+    var timeoutDraft by remember(preset) { mutableStateOf(savedSettings.timeoutMs.toString()) }
     var showKey by remember(preset) { mutableStateOf(false) }
     var showUrl by remember(preset) { mutableStateOf(preset.showBaseUrlByDefault || savedSettings.baseUrl.isNotBlank()) }
+    var showAdvanced by remember(preset) { mutableStateOf(false) }
     var feedback by remember(preset) { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     val hasKey = store.apiKey(preset) != null
     val ready = store.isConfigured(preset)
+    val circuit = healthTracker.status(preset.key)
     val badgeText = when {
+        circuit.state == CircuitState.OPEN -> "Cooling down"
         ready -> "Ready"
         enabled && !preset.keyOptional && !hasKey -> "Needs key"
         enabled && urlDraft.isBlank() -> "Needs URL"
@@ -334,9 +537,23 @@ private fun ProviderCard(
         else -> "Off"
     }
     val badgeColor = when {
+        circuit.state == CircuitState.OPEN -> MaxColors.error
         ready -> MaxColors.ember
         enabled -> MaxColors.amber
         else -> MaxColors.textTertiary
+    }
+
+    fun buildSettings(nextEnabled: Boolean): ProviderSettings {
+        val trimmedUrl = ProviderStore.normalizeBaseUrl(urlDraft)
+        return savedSettings.copy(
+            enabled = nextEnabled,
+            baseUrl = if (trimmedUrl == preset.defaultBaseUrl && !preset.showBaseUrlByDefault) "" else trimmedUrl,
+            defaultModel = modelDraft.trim(),
+            endpointPath = pathDraft.trim(),
+            authHeaderName = authHeaderDraft.trim(),
+            customHeaders = ProviderStore.parseCustomHeaders(headersDraft),
+            timeoutMs = timeoutDraft.toLongOrNull()?.coerceIn(5_000L, 300_000L) ?: 60_000L
+        )
     }
 
     Column(
@@ -375,14 +592,7 @@ private fun ProviderCard(
                 checked = enabled,
                 onCheckedChange = { next ->
                     enabled = next
-                    store.saveSettings(
-                        preset,
-                        ProviderSettings(
-                            enabled = next,
-                            baseUrl = urlDraft,
-                            defaultModel = modelDraft
-                        )
-                    )
+                    store.saveSettings(preset, buildSettings(next))
                     onChanged(null)
                 },
                 modifier = Modifier
@@ -394,6 +604,41 @@ private fun ProviderCard(
         AnimatedVisibility(visible = expanded) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (preset.helperNote.isNotBlank()) Note(preset.helperNote)
+
+                if (preset == ProviderId.QWEN) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        QwenRegion.entries.forEach { region ->
+                            FilterChip(
+                                selected = ProviderStore.normalizeBaseUrl(urlDraft) == region.baseUrl,
+                                onClick = { urlDraft = region.baseUrl },
+                                label = { Text(region.label) }
+                            )
+                        }
+                    }
+                }
+
+                if (preset == ProviderId.CUSTOM) {
+                    Text(BrainsCopy.REMOTE_TEMPLATES_LABEL, style = MaterialTheme.typography.bodySmall, color = MaxColors.textSecondary)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RemoteEndpointPreset.entries.forEach { tpl ->
+                            FilterChip(
+                                selected = urlDraft.startsWith(tpl.baseUrl),
+                                onClick = {
+                                    urlDraft = tpl.baseUrl
+                                    modelDraft = tpl.defaultModel
+                                    pathDraft = tpl.endpointPath
+                                },
+                                label = { Text(tpl.label) }
+                            )
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = keyDraft,
@@ -407,9 +652,7 @@ private fun ProviderCard(
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = {
-                        TextButton(onClick = { showKey = !showKey }) {
-                            Text(if (showKey) "Hide" else "Show")
-                        }
+                        TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") }
                     },
                     modifier = Modifier.fillMaxWidth().testTag("provider_key_${preset.key}")
                 )
@@ -440,33 +683,70 @@ private fun ProviderCard(
                         textStyle = TextStyle(fontFamily = JetBrainsMono, fontSize = 13.sp, color = MaxColors.text),
                         modifier = Modifier.fillMaxWidth().testTag("provider_url_${preset.key}")
                     )
-                } else {
-                    TextButton(onClick = { showUrl = true }) { Text("Custom endpoint URL") }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!showUrl) {
+                        TextButton(onClick = { showUrl = true }) { Text("Custom URL") }
+                    }
+                    TextButton(onClick = { showAdvanced = !showAdvanced }) {
+                        Text(if (showAdvanced) "Hide advanced" else "Advanced")
+                    }
+                }
+
+                AnimatedVisibility(visible = showAdvanced) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (preset.spec == ApiSpec.OPENAI_COMPAT) {
+                            OutlinedTextField(
+                                value = pathDraft,
+                                onValueChange = { pathDraft = it },
+                                label = { Text(BrainsCopy.ENDPOINT_PATH_LABEL) },
+                                placeholder = { Text("/chat/completions") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        OutlinedTextField(
+                            value = authHeaderDraft,
+                            onValueChange = { authHeaderDraft = it },
+                            label = { Text(BrainsCopy.AUTH_HEADER_LABEL) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = headersDraft,
+                            onValueChange = { headersDraft = it },
+                            label = { Text(BrainsCopy.CUSTOM_HEADERS_LABEL) },
+                            minLines = 2,
+                            maxLines = 4,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = timeoutDraft,
+                            onValueChange = { timeoutDraft = it.filter(Char::isDigit) },
+                            label = { Text("Timeout (ms)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Button(
                         enabled = !busy,
                         onClick = {
                             val trimmedKey = keyDraft.trim()
                             val trimmedUrl = ProviderStore.normalizeBaseUrl(urlDraft)
-                            val trimmedModel = modelDraft.trim()
-                            if (trimmedKey.isNotEmpty()) {
-                                store.setApiKey(preset, trimmedKey)
-                            }
-                            val autoEnable = trimmedKey.isNotEmpty() || (preset.keyOptional && trimmedUrl.isNotEmpty())
+                            if (trimmedKey.isNotEmpty()) store.setApiKey(preset, trimmedKey)
+                            val autoEnable = (trimmedKey.isNotEmpty() || preset.keyOptional) && ProviderStore.isSafeBaseUrl(trimmedUrl)
                             enabled = autoEnable || enabled
                             urlDraft = trimmedUrl.ifBlank { preset.defaultBaseUrl }
-                            store.saveSettings(
-                                preset,
-                                ProviderSettings(
-                                    enabled = enabled,
-                                    baseUrl = if (trimmedUrl == preset.defaultBaseUrl && !preset.showBaseUrlByDefault) "" else trimmedUrl,
-                                    defaultModel = trimmedModel
-                                )
-                            )
-                            feedback = true to if (enabled) "Saved securely on this phone." else "Saved (currently off)."
-                            onChanged(trimmedModel.takeIf { it.isNotBlank() })
+                            store.saveSettings(preset, buildSettings(enabled))
+                            feedback = true to if (enabled) "Saved securely." else "Saved (off)."
+                            onChanged(modelDraft.trim().takeIf { it.isNotBlank() })
                         },
                         modifier = Modifier.testTag("provider_save_${preset.key}")
                     ) { Text("Save") }
@@ -474,20 +754,10 @@ private fun ProviderCard(
                     OutlinedButton(
                         enabled = !busy,
                         onClick = {
-                            // Persist unsaved edits before testing so Test matches what the user typed.
                             val trimmedKey = keyDraft.trim()
                             if (trimmedKey.isNotEmpty()) store.setApiKey(preset, trimmedKey)
-                            store.saveSettings(
-                                preset,
-                                ProviderSettings(
-                                    enabled = true,
-                                    baseUrl = ProviderStore.normalizeBaseUrl(urlDraft).let {
-                                        if (it == preset.defaultBaseUrl && !preset.showBaseUrlByDefault) "" else it
-                                    },
-                                    defaultModel = modelDraft.trim()
-                                )
-                            )
                             enabled = true
+                            store.saveSettings(preset, buildSettings(true))
                             scope.launch {
                                 feedback = null
                                 val res = onTest()
@@ -498,6 +768,21 @@ private fun ProviderCard(
                         modifier = Modifier.testTag("provider_test_${preset.key}")
                     ) { Text("Test") }
 
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = {
+                            val trimmedKey = keyDraft.trim()
+                            if (trimmedKey.isNotEmpty()) store.setApiKey(preset, trimmedKey)
+                            enabled = true
+                            store.saveSettings(preset, buildSettings(true))
+                            scope.launch {
+                                val res = onTestTools(modelDraft.trim().takeIf { it.isNotBlank() })
+                                feedback = res.ok to res.message
+                            }
+                        },
+                        modifier = Modifier.testTag("provider_test_tools_${preset.key}")
+                    ) { Text(BrainsCopy.TEST_TOOLS) }
+
                     if (hasKey || savedSettings.baseUrl.isNotBlank() || savedSettings.defaultModel.isNotBlank()) {
                         TextButton(
                             enabled = !busy,
@@ -506,6 +791,9 @@ private fun ProviderCard(
                                 store.saveSettings(preset, ProviderSettings(enabled = false))
                                 keyDraft = ""
                                 modelDraft = ""
+                                pathDraft = ""
+                                authHeaderDraft = ""
+                                headersDraft = ""
                                 urlDraft = preset.defaultBaseUrl
                                 enabled = false
                                 feedback = true to "Cleared."
@@ -516,40 +804,37 @@ private fun ProviderCard(
                     }
                 }
 
-                feedback?.let { (ok, msg) ->
-                    Note(msg, color = if (ok) MaxColors.ember else MaxColors.error)
-                }
+                feedback?.let { (ok, msg) -> Note(msg, color = if (ok) MaxColors.ember else MaxColors.error) }
             }
         }
     }
 }
 
 @Composable
-private fun ModelRow(model: ModelInfo, checked: Boolean, onToggle: (Boolean) -> Unit) {
+private fun ModelRow(model: ModelInfo, checked: Boolean, freeOnlyBlocked: Boolean, onToggle: (Boolean) -> Unit) {
     val shortName = ProviderStore.displayModelId(model.id)
     val providerName = ProviderId.byKey(model.provider)?.displayName ?: model.provider
     val price = when {
-        model.free -> "Free"
-        model.unknownPrice -> "Custom · check cost"
+        model.free && !model.unknownPrice -> "Free"
+        model.unknownPrice -> "Unknown · treated as paid"
         else -> "$${"%.2f".format(model.pricePerMillion)} / 1M"
     }
     val caps = buildList {
         if (model.capabilities?.vision == true) add("Vision")
         if (model.capabilities?.tools == true) add("Tools")
+        if (model.capabilities?.reasoning == true) add("Reasoning")
+        if (model.capabilities?.tts == true) add("TTS")
+        if (model.capabilities?.stt == true) add("STT")
     }.joinToString(" · ")
 
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = checked, onCheckedChange = onToggle)
+        Checkbox(checked = checked && !freeOnlyBlocked, enabled = !freeOnlyBlocked, onCheckedChange = onToggle)
         Column(Modifier.weight(1f)) {
-            Text(
-                shortName,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1
-            )
+            Text(shortName, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
             Text(
                 listOfNotNull(providerName, price, caps.takeIf { it.isNotBlank() }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (freeOnlyBlocked) MaxColors.textTertiary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -560,22 +845,26 @@ private fun RolePicker(
     role: BrainRole,
     models: List<ModelInfo>,
     selected: String?,
-    approved: (ModelInfo) -> Boolean,
+    allowed: (ModelInfo) -> Boolean,
     onSelect: (String?) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
-    val usable = models.filter(approved)
-    val label = selected?.let { ProviderStore.displayModelId(it) } ?: "Auto"
+    val usable = models.filter(allowed)
+    val label = selected?.takeIf { id -> usable.any { it.id == id } }?.let { ProviderStore.displayModelId(it) } ?: "Auto"
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(role.label, style = MaterialTheme.typography.titleSmall)
-            Text(role.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (usable.isEmpty() && models.isNotEmpty()) "${role.detail} · no compatible model ready" else role.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (usable.isEmpty() && models.isNotEmpty()) MaxColors.amber else MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         Box {
             TextButton(onClick = { open = true }) { Text(label, maxLines = 1) }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 DropdownMenuItem(
-                    text = { Text("Auto") },
+                    text = { Text("Auto (${usable.size} compatible)") },
                     onClick = {
                         onSelect(null)
                         open = false

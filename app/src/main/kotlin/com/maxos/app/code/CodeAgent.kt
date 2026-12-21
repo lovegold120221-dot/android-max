@@ -132,16 +132,6 @@ class CodeRunner(
             while (attempts < maxAttempts) {
                 attempts++
                 task.step = attempts
-                if (sandbox.needsTermux() && !sandbox.ready) {
-                    finish(
-                        task,
-                        ToolResult.failed(
-                            "This ${project.kind} project needs Termux to verify. Install Termux from Brains settings, then ask again.",
-                            buildJsonObject { put("project_id", project.id) }
-                        )
-                    )
-                    return
-                }
                 task.lastAction = "asking the coding model (attempt $attempts of $maxAttempts)"
                 activity?.task(TaskRecord(task.id, task.goal, attempts, maxAttempts, task.lastAction, "running"))
                 val prompt = CodePrompts.task(task.goal, project, isEdit && attempts == 1, feedback, readSpec)

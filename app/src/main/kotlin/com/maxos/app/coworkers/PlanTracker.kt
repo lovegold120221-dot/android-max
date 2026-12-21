@@ -8,14 +8,14 @@ import com.maxos.app.storage.MemoryStore
  */
 class PlanTracker(private val maxNotes: Int = 8, private val maxPlan: Int = 8) {
     private val _plan = ArrayList<String>()
-    private val _completed = LinkedHashSet<Int>()
+    private val completedSteps = LinkedHashSet<Int>()
     private val _notes = LinkedHashMap<String, String>()
     private val recentScreens = ArrayDeque<Int>()
     private var invalidReplies = 0
     private var stuckCount = 0
 
     val plan: List<String> get() = _plan.toList()
-    val completedCount: Int get() = _completed.size
+    val completedCount: Int get() = completedSteps.size
     val notes: Map<String, String> get() = _notes.toMap()
 
     fun setPlan(steps: List<String>) {
@@ -23,12 +23,12 @@ class PlanTracker(private val maxNotes: Int = 8, private val maxPlan: Int = 8) {
         if (clean.isNotEmpty()) {
             _plan.clear()
             _plan.addAll(clean)
-            _completed.clear()
+            completedSteps.clear()
         }
     }
 
     fun markDone(index: Int) {
-        if (index in _plan.indices) _completed += index
+        if (index in _plan.indices) completedSteps += index
     }
 
     /** Records a short non-secret fact extracted during the task (e.g. price, address, title). */
@@ -87,7 +87,7 @@ class PlanTracker(private val maxNotes: Int = 8, private val maxPlan: Int = 8) {
         if (_plan.isNotEmpty()) {
             appendLine("PLAN:")
             _plan.forEachIndexed { idx, item ->
-                val mark = if (idx in _completed) "[x]" else "[ ]"
+                val mark = if (idx in completedSteps) "[x]" else "[ ]"
                 appendLine("$mark ${idx + 1}. $item")
             }
         }
@@ -97,5 +97,5 @@ class PlanTracker(private val maxNotes: Int = 8, private val maxPlan: Int = 8) {
         }
     }
 
-    fun checkpointLine(): String = if (_plan.isEmpty()) "" else "plan ${_completed.size}/${_plan.size}"
+    fun checkpointLine(): String = if (_plan.isEmpty()) "" else "plan ${completedSteps.size}/${_plan.size}"
 }

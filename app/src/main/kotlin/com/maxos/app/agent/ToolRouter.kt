@@ -76,7 +76,8 @@ class ToolRouter(
     private val annotate: (suspend (String, String) -> ToolResult)? = null,
     private val actionDelay: () -> Long = { 0L },
     private val forgetConversation: () -> Unit = {},
-    private val isToolAllowed: (String) -> Boolean = { true }
+    private val isToolAllowed: (String) -> Boolean = { true },
+    private val effectJournal: EffectJournal? = null
 ) {
     private val actuation = Mutex()
     private val skillFor = skills.flatMap { s -> s.tools.map { it to s } }.toMap()
@@ -463,15 +464,64 @@ class ToolRouter(
 
     /** Same rules as [checkThenAct], for work that doesn't go through the screen. */
     private suspend fun runSkill(skill: Skill, call: ToolCall): ToolResult = try {
+        val effectKey = if (call.name in EffectJournal.SIDE_EFFECT_TOOLS && effectJournal != null) {
+            EffectJournal.keyFor(call.name, call.args)
+        } else {
+            null
+        }
+        if (effectKey != null) {
+            when (val prior = effectJournal?.check(effectKey)) {
+                null -> Unit
+
+                else -> return when (prior.status) {
+                    EffectStatus.COMPLETED -> ToolResult.done("Already completed recently: ${prior.summary}")
+
+                    EffectStatus.PENDING, EffectStatus.UNCERTAIN -> ToolResult.blocked(
+                        "This action may already be in flight (${prior.summary}). Confirm before repeating."
+                    )
+
+                    EffectStatus.FAILED -> ToolResult.failed(prior.summary)
+                }
+            }
+        }
+        val runTracked: suspend (suspend () -> ToolResult) -> ToolResult = { block ->
+            if (effectKey != null && effectJournal != null) {
+                if (!effectJournal.begin(effectKey, call.name)) {
+                    ToolResult.blocked("This action is already tracked as in flight or completed.")
+                } else {
+                    try {
+                        val res = block()
+                        val effectStatus = when (res.status) {
+                            ToolStatus.DONE -> EffectStatus.COMPLETED
+                            ToolStatus.NEEDS_CONFIRMATION, ToolStatus.IN_PROGRESS -> EffectStatus.PENDING
+                            ToolStatus.CANCELLED, ToolStatus.BLOCKED, ToolStatus.FAILED -> EffectStatus.FAILED
+                        }
+                        effectJournal.complete(effectKey, call.name, effectStatus, res.summary)
+                        res
+                    } catch (e: TimeoutCancellationException) {
+                        effectJournal.complete(effectKey, call.name, EffectStatus.UNCERTAIN, "Timed out")
+                        throw e
+                    } catch (e: CancellationException) {
+                        effectJournal.complete(effectKey, call.name, EffectStatus.FAILED, "Cancelled")
+                        throw e
+                    } catch (e: Exception) {
+                        effectJournal.complete(effectKey, call.name, EffectStatus.UNCERTAIN, e.message ?: "Error")
+                        throw e
+                    }
+                }
+            } else {
+                block()
+            }
+        }
         when (val step = skill.prepare(call.name, call.args, broker::userSaid)) {
             is Step.Result -> step.result
 
-            is Step.Run -> if (broker.hasPending()) waiting() else actuation.withLock { step.run() }
+            is Step.Run -> if (broker.hasPending()) waiting() else actuation.withLock { runTracked(step.run) }
 
             is Step.Ask -> when {
                 broker.hasPending() -> waiting()
-                !approvalRequired() && !step.always -> actuation.withLock { step.run() }
-                else -> hold(HeldAction(call.name, emptyMap(), step.question, false), step.run)
+                !approvalRequired() && !step.always -> actuation.withLock { runTracked(step.run) }
+                else -> hold(HeldAction(call.name, emptyMap(), step.question, false)) { runTracked(step.run) }
             }
         }
     } catch (e: NeedsAccess) {
@@ -771,8 +821,11 @@ class ToolRouter(
         return ScreenExtractor.extract(read, mode, filter).fold(
             onSuccess = { data -> ToolResult.done("Extracted $mode from screen.", data) },
             onFailure = { e ->
-                if (e is SecurityException) ToolResult.blocked(e.message ?: "Protected screen.")
-                else ToolResult.failed(e.message ?: "Couldn't extract data.")
+                if (e is SecurityException) {
+                    ToolResult.blocked(e.message ?: "Protected screen.")
+                } else {
+                    ToolResult.failed(e.message ?: "Couldn't extract data.")
+                }
             }
         )
     }

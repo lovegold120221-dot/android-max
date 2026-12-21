@@ -207,10 +207,10 @@ class MaxOsForegroundService : LifecycleService() {
         val gateway = com.maxos.app.brains.gatewayRuntime(this, client) { kind, detail ->
             agentRef?.recordBrainEvent(kind, detail)
         }
-        val brain = com.maxos.app.brains.GatewayOperatorBrain(
-            gateway,
-            GeminiTextBrain(client, key, style = { settings.thinkingStyle })
-        )
+        val fallbackBrain = GeminiTextBrain(client, key, style = { settings.thinkingStyle })
+        val brain = com.maxos.app.brains.GatewayOperatorBrain(gateway, fallbackBrain, com.maxos.app.brains.BrainRole.OPERATOR)
+        val codingBrain = com.maxos.app.brains.GatewayOperatorBrain(gateway, fallbackBrain, com.maxos.app.brains.BrainRole.CODING)
+        val observerBrain = com.maxos.app.brains.GatewayOperatorBrain(gateway, fallbackBrain, com.maxos.app.brains.BrainRole.OBSERVER)
         val agent = AgentTools(
             guard = SafetyGuard.fromJson(resources.openRawResource(R.raw.safety_rules).bufferedReader().use { it.readText() }),
             brain = brain,
@@ -232,10 +232,11 @@ class MaxOsForegroundService : LifecycleService() {
             observerLedger = ObserverHub.ledger(this),
             observerModel = { ObserverHub.modelAllowed(this) },
             onObserverStatus = ObserverHub::setStatus,
+            observerClassify = { prompt -> observerBrain.decide(prompt, null) },
             skills = phoneSkills(
                 this,
                 scope = lifecycleScope,
-                coding = { prompt -> gateway.router.chat(com.maxos.app.brains.BrainRole.CODING, prompt) },
+                coding = { prompt -> codingBrain.decide(prompt, null) },
                 update = { text -> manager?.pushUpdate(text) },
                 sendImage = live::sendImage,
                 cap = cap,
@@ -243,7 +244,8 @@ class MaxOsForegroundService : LifecycleService() {
             ),
             openCamera = { openActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)) },
             locked = { getSystemService(KeyguardManager::class.java).isDeviceLocked },
-            isToolAllowed = { settings.isToolAllowed(it) }
+            isToolAllowed = { settings.isToolAllowed(it) },
+            effectJournal = com.maxos.app.agent.EffectJournal.open(this)
         )
         CameraFeed.sink = { frame ->
             val current = AgentStateHolder.state.value

@@ -113,10 +113,13 @@ class TeachRecorder {
             }
             when (g.kind) {
                 Gesture.Kind.TAP -> if (g.text.isNotBlank()) out += MacroStep("tap", mapOf("target" to g.text.take(60)))
+
                 Gesture.Kind.TYPE -> if (!MemoryStore.isSecret(g.text) && g.text.isNotBlank()) {
                     out += MacroStep("type_text", mapOf("text" to g.text.take(200)))
                 }
+
                 Gesture.Kind.SCROLL -> out += MacroStep("scroll", mapOf("direction" to g.text.ifBlank { "down" }))
+
                 else -> return emptyList()
             }
         }

@@ -119,7 +119,7 @@ class DoStepsTest {
         }
         val res = r.execute(call("do_steps", """{"steps":[{"tool":"tap","args":{"target":"n1"}},{"tool":"tap","args":{"target":"n1"}}]}"""))
         assertEquals(ToolStatus.DONE, res.status)
-        assertEquals(listOf("tap n1", "tap Search"), phone.log)
+        assertEquals(listOf("tap n1", "tap n2"), phone.log)
     }
 
     @Test

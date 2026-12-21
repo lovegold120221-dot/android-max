@@ -126,4 +126,22 @@ class CapabilityLedgerTest {
     @Test fun emptyReportSaysSo() {
         assertTrue(CapabilityReport.render(emptyList(), "IDLE", now).contains("No capability gaps have been observed yet."))
     }
+
+    @Test fun retentionPrunesStaleRecordsAndJsonReportSerializesFields() {
+        ledger.record(obs("old-gap", missing = "Old missing gap"))
+        now += 40L * 86_400_000L
+        ledger.record(obs("fresh-gap", missing = "Fresh missing gap", priority = GapPriority.P1))
+
+        assertEquals(0, ledger.pruneOlderThan(0))
+        assertEquals(2, ledger.records().size)
+        assertEquals(1, ledger.pruneOlderThan(30))
+        val remaining = ledger.records()
+        assertEquals(1, remaining.size)
+        assertEquals("fresh-gap", remaining.single().capabilityKey)
+
+        val json = CapabilityReport.renderJson(remaining, "ACTIVE", now)
+        assertTrue(json.contains("\"observerStatus\": \"ACTIVE\""))
+        assertTrue(json.contains("\"capabilityKey\": \"fresh-gap\""))
+        assertTrue(json.contains("\"priority\": \"P1\""))
+    }
 }

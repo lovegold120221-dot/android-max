@@ -35,7 +35,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.maxos.app.code.AndroidTermuxRunner
 import com.maxos.app.code.CodeExports
 import com.maxos.app.code.CodeHolder
 import com.maxos.app.code.CodeProject
@@ -109,8 +108,7 @@ fun CodeScreen(onExit: () -> Unit) {
         scope.launch {
             busy = true
             output = "$label…"
-            val runner = AndroidTermuxRunner(context)
-            val sandbox = sandboxFor(p.kind, runner)
+            val sandbox = sandboxFor(p.kind)
             val result = block(p, sandbox)
             output = result.output.ifBlank { if (result.ok) "Done." else "Failed." }
             if (result.ok && sandbox is com.maxos.app.code.WebSandbox) preview = true

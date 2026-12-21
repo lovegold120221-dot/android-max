@@ -12,7 +12,7 @@ import kotlin.math.sqrt
  * Spots "Max", "Maxie", "Hey Max" and "Hey Maxie" on the device. Not thread-safe.
  * Stubbed because the optional sherpa-onnx-2.0.4.aar binary is not bundled in this repository.
  */
-@Suppress("UNUSED_PARAMETER")
+@Suppress("UNUSED_PARAMETER", "FunctionOnlyReturningConstant")
 class WakeDetector(assets: AssetManager) {
     /** Feeds 16 kHz samples; returns the keyword if the user just called Max. */
     fun feed(samples: FloatArray): String? = null

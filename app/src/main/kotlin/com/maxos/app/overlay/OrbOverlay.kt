@@ -23,6 +23,7 @@ import com.maxos.app.core.AgentState
 import com.maxos.app.core.AgentStateHolder
 import com.maxos.app.core.PendingConfirmation
 import com.maxos.app.service.MaxOsForegroundService
+import com.maxos.app.storage.AgentSettings
 import com.maxos.app.voice.VoiceStore
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -34,10 +35,71 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Semantic state displayed by the floating orb halo and status pill. */
+enum class OrbMood {
+    IDLE,
+    LISTENING,
+    THINKING,
+    SPEAKING,
+    EXECUTING,
+    PAUSED,
+    ERROR,
+    DISCONNECTED
+}
+
+fun orbMood(s: AgentState): OrbMood = when {
+    s.error != null -> OrbMood.ERROR
+
+    !s.active -> OrbMood.IDLE
+
+    s.takenOver -> OrbMood.PAUSED
+
+    s.phase == com.maxos.app.core.AgentPhase.Connecting ||
+        s.phase == com.maxos.app.core.AgentPhase.Reconnecting ||
+        s.phase == com.maxos.app.core.AgentPhase.Ending -> OrbMood.DISCONNECTED
+
+    !s.workingIn.isNullOrBlank() -> OrbMood.EXECUTING
+
+    s.phase == com.maxos.app.core.AgentPhase.Speaking -> OrbMood.SPEAKING
+
+    s.phase == com.maxos.app.core.AgentPhase.Thinking -> OrbMood.THINKING
+
+    else -> OrbMood.LISTENING
+}
+
+/** Pure geometry helpers for clamping, edge-snapping, and rotation-preserving orb placement. */
+object OrbArea {
+    fun snapToEdge(x: Int, y: Int, widthPx: Int, heightPx: Int, sizePx: Int, marginPx: Int = 0): Pair<Int, Int> {
+        val maxX = (widthPx - sizePx - marginPx).coerceAtLeast(marginPx)
+        val minX = marginPx.coerceAtMost(maxX)
+        val maxY = (heightPx - sizePx - marginPx).coerceAtLeast(marginPx)
+        val minY = marginPx.coerceAtMost(maxY)
+        val centerX = x + sizePx / 2
+        val snappedX = if (centerX < widthPx / 2) minX else maxX
+        val clampedY = y.coerceIn(minY, maxY)
+        return snappedX to clampedY
+    }
+
+    fun toRatio(x: Int, y: Int, widthPx: Int, heightPx: Int, sizePx: Int): Pair<Float, Float> {
+        val spanX = (widthPx - sizePx).coerceAtLeast(1)
+        val spanY = (heightPx - sizePx).coerceAtLeast(1)
+        return (x.toFloat() / spanX).coerceIn(0f, 1f) to (y.toFloat() / spanY).coerceIn(0f, 1f)
+    }
+
+    fun fromRatio(xRatio: Float, yRatio: Float, widthPx: Int, heightPx: Int, sizePx: Int, marginPx: Int = 0): Pair<Int, Int> {
+        val spanX = (widthPx - sizePx).coerceAtLeast(0)
+        val spanY = (heightPx - sizePx).coerceAtLeast(0)
+        val rawX = (xRatio.coerceIn(0f, 1f) * spanX).toInt()
+        val rawY = (yRatio.coerceIn(0f, 1f) * spanY).toInt()
+        return snapToEdge(rawX, rawY, widthPx, heightPx, sizePx, marginPx)
+    }
+}
+
 /** Floating orb plus the Approve/Cancel card, drawn over other apps. */
 class OrbOverlay(private val context: Context) {
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
     private val wm = context.getSystemService(WindowManager::class.java)
+    private val settings = AgentSettings(context)
     private val density = context.resources.displayMetrics.density
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val orb = OrbView(context)
@@ -62,8 +124,17 @@ class OrbOverlay(private val context: Context) {
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
-        x = context.resources.displayMetrics.widthPixels - dp(64)
-        y = context.resources.displayMetrics.heightPixels / 3
+        val dm = context.resources.displayMetrics
+        val size = dp(56)
+        val margin = dp(8)
+        if (settings.orbSpotX >= 0f && settings.orbSpotY >= 0f) {
+            val (px, py) = OrbArea.fromRatio(settings.orbSpotX, settings.orbSpotY, dm.widthPixels, dm.heightPixels, size, margin)
+            x = px
+            y = py
+        } else {
+            x = dm.widthPixels - size - margin
+            y = dm.heightPixels / 3
+        }
     }
 
     fun show() {
@@ -93,13 +164,30 @@ class OrbOverlay(private val context: Context) {
                         it.takenOver -> "Paused · Hold to steer"
                         it.screenShare -> "Sharing screen · Tap orb to stop"
                         it.error != null -> it.error
-                        it.textOnly && it.captions.isNotEmpty() -> it.captions.last()
+                        it.textOnly && settings.captionsEnabled && it.captions.isNotEmpty() -> it.captions.last()
                         it.textOnly -> it.activity ?: "Text · Hold to steer"
                         else -> it.activity
                     }
                 )
             }
         }
+    }
+
+    /** Re-clamps orb and chip placement when display orientation or metrics change. */
+    fun onConfigurationChanged() {
+        if (!shown) return
+        val dm = context.resources.displayMetrics
+        val size = dp(56)
+        val margin = dp(8)
+        val (nx, ny) = if (settings.orbSpotX >= 0f && settings.orbSpotY >= 0f) {
+            OrbArea.fromRatio(settings.orbSpotX, settings.orbSpotY, dm.widthPixels, dm.heightPixels, size, margin)
+        } else {
+            OrbArea.snapToEdge(params.x, params.y, dm.widthPixels, dm.heightPixels, size, margin)
+        }
+        params.x = nx
+        params.y = ny
+        wm.updateViewLayout(orb, params)
+        chip?.let(::placeChip)
     }
 
     fun hide() {
@@ -374,7 +462,20 @@ class OrbOverlay(private val context: Context) {
 
                 MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(hold)
-                    if (!dragging && !held) v.performClick()
+                    if (dragging) {
+                        val dm = context.resources.displayMetrics
+                        val size = dp(56)
+                        val (nx, ny) = OrbArea.snapToEdge(params.x, params.y, dm.widthPixels, dm.heightPixels, size, dp(8))
+                        params.x = nx
+                        params.y = ny
+                        wm.updateViewLayout(orb, params)
+                        chip?.let(::placeChip)
+                        val (rx, ry) = OrbArea.toRatio(nx, ny, dm.widthPixels, dm.heightPixels, size)
+                        settings.orbSpotX = rx
+                        settings.orbSpotY = ry
+                    } else if (!held) {
+                        v.performClick()
+                    }
                 }
             }
             return true
@@ -401,7 +502,15 @@ private class OrbView(context: Context) : View(context) {
     }
 
     fun render(s: AgentState) {
-        if (s.phase == state.phase && s.screenShare == state.screenShare && abs(s.level - state.level) < 0.02f) return
+        if (s.phase == state.phase &&
+            s.screenShare == state.screenShare &&
+            s.takenOver == state.takenOver &&
+            s.error == state.error &&
+            s.workingIn == state.workingIn &&
+            abs(s.level - state.level) < 0.02f
+        ) {
+            return
+        }
         state = s
         describe()
         invalidate()
@@ -418,8 +527,15 @@ private class OrbView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         val r = width / 2f
-        paint.color = if (flashing) Color.WHITE else EMBER
-        paint.alpha = if (state.active || flashing) 150 else 0
+        val mood = orbMood(state)
+        paint.color = when {
+            flashing -> Color.WHITE
+            mood == OrbMood.ERROR -> 0xFFEF4444.toInt()
+            mood == OrbMood.EXECUTING || mood == OrbMood.THINKING -> 0xFF38BDF8.toInt()
+            mood == OrbMood.PAUSED || mood == OrbMood.DISCONNECTED -> 0xFFF59E0B.toInt()
+            else -> EMBER
+        }
+        paint.alpha = if (state.active || mood == OrbMood.ERROR || flashing) 165 else 0
         canvas.drawCircle(r, r, r * (0.86f + 0.14f * state.level), paint)
         paint.color = INK
         val tile = r * 0.8f

@@ -90,17 +90,21 @@ class TokenStore(context: Context) : OAuthTokens {
     fun setProviderKey(providerKey: String, key: String) = prefs.edit().putString("provider_key_$providerKey", key.trim()).apply()
     fun clearProviderKey(providerKey: String) = prefs.edit().remove("provider_key_$providerKey").apply()
 
-    /** Non-secret per-provider config (enabled, custom base URL, default model id). */
+    /** Non-secret per-provider config (enabled, custom base URL, default model id, headers, timeout). */
     fun providerConfigJson(): String? = prefs.getString("provider_configs", null)
     fun setProviderConfigJson(json: String) = prefs.edit().putString("provider_configs", json).apply()
 
-    fun openCode(): String? = prefs.getString("opencode_password", null)?.takeIf { it.isNotBlank() }
-    fun setOpenCode(password: String) = prefs.edit().putString("opencode_password", password.trim()).apply()
-    fun clearOpenCode() = prefs.edit().remove("opencode_password").apply()
+    /** Encrypted API keys for user-defined custom OpenAI-compatible profiles. */
+    fun customProviderKey(profileId: String): String? = prefs.getString("custom_provider_key_$profileId", null)?.takeIf { it.isNotBlank() }
+    fun setCustomProviderKey(profileId: String, key: String) = prefs.edit().putString("custom_provider_key_$profileId", key.trim()).apply()
+    fun clearCustomProviderKey(profileId: String) = prefs.edit().remove("custom_provider_key_$profileId").apply()
 
-    /** Sealed model catalog and pricing fetched from the local gateway. */
-    fun setOpenCodeCache(json: String?) {
-        if (json == null) prefs.edit().remove("opencode_cache").apply() else prefs.edit().putString("opencode_cache", json).apply()
-    }
-    fun openCodeCache(): String? = prefs.getString("opencode_cache", null)
+    fun customProfilesJson(): String? = prefs.getString("custom_provider_profiles", null)
+    fun setCustomProfilesJson(json: String) = prefs.edit().putString("custom_provider_profiles", json).apply()
+
+    fun brainsFreeOnly(): Boolean = prefs.getString("brains_free_only", "false") == "true"
+    fun setBrainsFreeOnly(enabled: Boolean) = prefs.edit().putString("brains_free_only", enabled.toString()).apply()
+
+    fun brainsFallbackOrderJson(): String? = prefs.getString("brains_fallback_order", null)
+    fun setBrainsFallbackOrderJson(json: String) = prefs.edit().putString("brains_fallback_order", json).apply()
 }

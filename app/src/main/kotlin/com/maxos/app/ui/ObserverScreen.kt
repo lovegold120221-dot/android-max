@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -56,6 +59,7 @@ import com.maxos.app.observer.ObserverAccess
 import com.maxos.app.observer.ObserverHub
 import com.maxos.app.observer.ObserverLocked
 import com.maxos.app.observer.ObserverSession
+import com.maxos.app.storage.AgentSettings
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -140,9 +144,11 @@ private fun UnlockedPanel(session: ObserverSession, onLocked: () -> Unit) {
     val version by ledger.version.collectAsStateWithLifecycle()
     val status by ObserverHub.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val settings = remember { AgentSettings(context) }
     var report by remember { mutableStateOf("") }
     var records by remember { mutableStateOf(emptyList<CapabilityRecord>()) }
     var useModel by remember { mutableStateOf(ObserverHub.modelAllowed(context)) }
+    var retentionDays by remember { mutableIntStateOf(settings.observerRetentionDays) }
     var editing by remember { mutableStateOf<CapabilityRecord?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
 
@@ -161,7 +167,7 @@ private fun UnlockedPanel(session: ObserverSession, onLocked: () -> Unit) {
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("MAX Capability Observer", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-        OutlinedButton(onClick = onLocked) { Text("Lock") }
+        OutlinedButton(onClick = onLocked, modifier = Modifier.heightIn(min = 48.dp)) { Text("Lock") }
     }
     Section("Observer") {
         val open = records.count { it.status.unresolved }
@@ -175,22 +181,59 @@ private fun UnlockedPanel(session: ObserverSession, onLocked: () -> Unit) {
             ObserverHub.setModelAllowed(context, on)
         }
         Note("When on, only turns that look like a failure are sent, redacted, to the same text model Max already uses. When off, only local rules run.")
+        Text("Record retention", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(7 to "7 days", 30 to "30 days", 90 to "90 days", 0 to "Indefinite").forEach { (days, label) ->
+                FilterChip(
+                    selected = retentionDays == days,
+                    onClick = {
+                        settings.observerRetentionDays = days
+                        retentionDays = days
+                        scope.launch {
+                            val pruned = withContext(Dispatchers.IO) { ObserverHub.prune(context) }
+                            if (pruned > 0) {
+                                Toast.makeText(context, "Pruned $pruned older record(s).", Toast.LENGTH_SHORT).show()
+                            }
+                            refresh()
+                        }
+                    },
+                    label = { Text(label) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+            }
+        }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { scope.launch { refresh() } }) { Text("Refresh") }
-        Button(onClick = {
-            scope.launch {
-                val text = runCatching { withContext(Dispatchers.IO) { reports.report(session) } }.getOrElse { return@launch onLocked() }
-                Toast.makeText(context, copy(context, text), Toast.LENGTH_SHORT).show()
-            }
-        }) { Text("Copy to Clipboard") }
-        OutlinedButton(onClick = {
-            scope.launch {
-                val text = runCatching { withContext(Dispatchers.IO) { reports.report(session) } }.getOrElse { return@launch onLocked() }
-                val where = withContext(Dispatchers.IO) { download(context, text) }
-                Toast.makeText(context, where?.let { "Saved ${CapabilityReport.FILE_NAME} to $it." } ?: "Couldn't save the file. Check storage space and try again.", Toast.LENGTH_LONG).show()
-            }
-        }) { Text("Download TXT") }
+        OutlinedButton(onClick = { scope.launch { refresh() } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh") }
+        Button(
+            onClick = {
+                scope.launch {
+                    val text = runCatching { withContext(Dispatchers.IO) { reports.report(session) } }.getOrElse { return@launch onLocked() }
+                    Toast.makeText(context, copy(context, text), Toast.LENGTH_SHORT).show()
+                }
+            },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("observer_copy_button")
+        ) { Text("Copy to Clipboard") }
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    val text = runCatching { withContext(Dispatchers.IO) { reports.report(session) } }.getOrElse { return@launch onLocked() }
+                    val where = withContext(Dispatchers.IO) { download(context, text, CapabilityReport.FILE_NAME, "text/plain") }
+                    Toast.makeText(context, where?.let { "Saved ${CapabilityReport.FILE_NAME} to $it." } ?: "Couldn't save the file. Check storage space and try again.", Toast.LENGTH_LONG).show()
+                }
+            },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("observer_download_txt_button")
+        ) { Text("Download TXT") }
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    val json = runCatching { withContext(Dispatchers.IO) { reports.reportJson(session) } }.getOrElse { return@launch onLocked() }
+                    val where = withContext(Dispatchers.IO) { download(context, json, CapabilityReport.JSON_FILE_NAME, "application/json") }
+                    Toast.makeText(context, where?.let { "Saved ${CapabilityReport.JSON_FILE_NAME} to $it." } ?: "Couldn't save the JSON file. Check storage space and try again.", Toast.LENGTH_LONG).show()
+                }
+            },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("observer_download_json_button")
+        ) { Text("Download JSON") }
     }
     SelectionContainer {
         Text(
@@ -293,13 +336,13 @@ private fun copy(context: Context, text: String): String = runCatching {
     if (back == null || back == text) "Capability report copied to clipboard." else "Copy didn't complete. Try again, or use Download TXT."
 }.getOrElse { "Couldn't reach the clipboard. Try again, or use Download TXT." }
 
-/** UTF-8 text file in Download (Android 10+), or the app's own download folder before that. */
-private fun download(context: Context, text: String): String? = runCatching {
+/** UTF-8 export file in Download (Android 10+), or the app's own download folder before that. */
+private fun download(context: Context, text: String, fileName: String, mimeType: String): String? = runCatching {
     val bytes = text.toByteArray(Charsets.UTF_8)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, CapabilityReport.FILE_NAME)
-            put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
             put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
@@ -310,7 +353,7 @@ private fun download(context: Context, text: String): String? = runCatching {
         Environment.DIRECTORY_DOWNLOADS
     } else {
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-        File(dir, CapabilityReport.FILE_NAME).writeBytes(bytes)
+        File(dir, fileName).writeBytes(bytes)
         dir.absolutePath
     }
 }.getOrNull()

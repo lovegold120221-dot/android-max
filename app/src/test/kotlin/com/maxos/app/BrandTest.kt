@@ -14,7 +14,7 @@ class BrandTest {
     fun onlyDisclosureStringsNameTheProvider() {
         val named = File(main, "res/values/strings.xml").readLines().filter { provider.containsMatchIn(it) }
             .mapNotNull { Regex("name=\"(\\w+)\"").find(it)?.groupValues?.get(1) }
-        assertEquals(setOf("accessibility_description", "disclosure_provider", "disclosure_key"), named.toSet())
+        assertEquals(setOf("disclosure_provider", "disclosure_key"), named.toSet())
     }
 
     @Test

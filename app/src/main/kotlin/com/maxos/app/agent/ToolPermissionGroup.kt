@@ -36,8 +36,14 @@ enum class ToolPermissionGroup(
         description = "Read screen layout, open apps, navigate system bars, maps, and alarms.",
         risk = ToolRisk.MEDIUM,
         tools = setOf(
-            "read_screen", "extract_screen", "wait_for",
-            "list_apps", "open_app", "go", "navigate", "set_alarm"
+            "read_screen",
+            "extract_screen",
+            "wait_for",
+            "list_apps",
+            "open_app",
+            "go",
+            "navigate",
+            "set_alarm"
         )
     ),
     COMMUNICATION(
@@ -80,8 +86,14 @@ enum class ToolPermissionGroup(
         description = "Run multi-step background tasks, saved routines, reminders, games, and calendar.",
         risk = ToolRisk.MEDIUM,
         tools = setOf(
-            "run_task", "task_status", "stop_task",
-            "routine", "reminder", "calendar", "play_game", "stop_game"
+            "run_task",
+            "task_status",
+            "stop_task",
+            "routine",
+            "reminder",
+            "calendar",
+            "play_game",
+            "stop_game"
         )
     ),
     STUDIO_CREATE(
@@ -101,15 +113,25 @@ enum class ToolPermissionGroup(
         description = "Write, run, test, view, and export scripts and projects inside the sandbox.",
         risk = ToolRisk.HIGH,
         tools = setOf(
-            "code_task", "code_run", "code_test", "code_status", "code_stop", "code_show", "code_export"
+            "code_task",
+            "code_run",
+            "code_test",
+            "code_status",
+            "code_stop",
+            "code_show",
+            "code_export"
         )
     );
 
     companion object {
         /** Essential tools that can never be disabled so sessions stay controllable. */
         val ALWAYS_ALLOWED: Set<String> = setOf(
-            "end_session", "confirm_action", "whats_happening",
-            "forget_conversation", "remember_note", "forget"
+            "end_session",
+            "confirm_action",
+            "whats_happening",
+            "forget_conversation",
+            "remember_note",
+            "forget"
         )
 
         /** Default safer profile: disables highest-impact external/code/vault tools. */

@@ -7,7 +7,6 @@ import com.maxos.app.browser.BrowserHolder
 import com.maxos.app.browser.BrowserSkill
 import com.maxos.app.browser.browserStores
 import com.maxos.app.browser.openSecureTab
-import com.maxos.app.code.AndroidTermuxRunner
 import com.maxos.app.code.CodeExports
 import com.maxos.app.code.CodeProjectStore
 import com.maxos.app.code.CodeRunner
@@ -74,7 +73,7 @@ fun phoneSkills(
     val codeRunner = CodeRunner(
         store = codeStore,
         brain = coding,
-        sandboxFor = { kind -> com.maxos.app.code.sandboxFor(kind, AndroidTermuxRunner(context)) },
+        sandboxFor = { kind -> com.maxos.app.code.sandboxFor(kind) },
         scope = scope,
         activity = activity,
         notify = update
@@ -109,7 +108,6 @@ fun phoneSkills(
         CodeSkill(
             runner = codeRunner,
             store = codeStore,
-            termuxRunner = AndroidTermuxRunner(context),
             export = { project -> CodeExports.save(context, project) },
             share = { project -> CodeExports.share(context, project) },
             openScreen = { com.maxos.app.ui.MainActivity.showCode(context) }

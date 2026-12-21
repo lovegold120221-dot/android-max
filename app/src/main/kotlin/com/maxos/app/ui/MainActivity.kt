@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
         var voiceGain by remember { mutableStateOf(settings.voiceGain) }
         var actionTrailOn by remember { mutableStateOf(settings.actionTrail) }
         var autoClearDays by remember { mutableStateOf(settings.autoClearDays) }
+        var captionsEnabled by remember { mutableStateOf(settings.captionsEnabled) }
         var browserUrl by remember { mutableStateOf<String?>(null) }
         var studioOpen by remember { mutableStateOf(false) }
         var codeOpen by remember { mutableStateOf(false) }
@@ -357,6 +358,11 @@ class MainActivity : ComponentActivity() {
                     AgentStateHolder.reset()
                     keys.clear()
                     hasKey = false
+                },
+                captionsEnabled = captionsEnabled,
+                onCaptionsChange = { on ->
+                    settings.captionsEnabled = on
+                    captionsEnabled = on
                 }
             )
         }

@@ -127,6 +127,33 @@ class AgentSettings(context: Context) {
 
     fun isToolAllowed(tool: String): Boolean = ToolPermissionGroup.isAllowed(tool, disabledToolGroups)
 
+    /** Floating/UI caption display preference. */
+    var captionsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CAPTIONS, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_CAPTIONS, value).apply()
+        }
+
+    /** Capability observer retention window in days; 0 keeps records indefinitely. */
+    var observerRetentionDays: Int
+        get() = prefs.getInt(KEY_OBSERVER_RETENTION, 30).coerceAtLeast(0)
+        set(value) {
+            prefs.edit().putInt(KEY_OBSERVER_RETENTION, value.coerceAtLeast(0)).apply()
+        }
+
+    /** Normalized [0..1] floating orb coordinates, or -1f when unset. */
+    var orbSpotX: Float
+        get() = prefs.getFloat(KEY_ORB_X, -1f)
+        set(value) {
+            prefs.edit().putFloat(KEY_ORB_X, value).apply()
+        }
+
+    var orbSpotY: Float
+        get() = prefs.getFloat(KEY_ORB_Y, -1f)
+        set(value) {
+            prefs.edit().putFloat(KEY_ORB_Y, value).apply()
+        }
+
     private companion object {
         const val FILE = "agent_settings"
         const val KEY_THINKING = "thinking_style"
@@ -141,5 +168,9 @@ class AgentSettings(context: Context) {
         const val KEY_AUTO_CLEAR = "auto_clear_days"
         const val KEY_OAUTH = "oauth_client_id"
         const val KEY_DISABLED_TOOLS = "disabled_tool_groups"
+        const val KEY_CAPTIONS = "captions_enabled"
+        const val KEY_OBSERVER_RETENTION = "observer_retention_days"
+        const val KEY_ORB_X = "orb_spot_x"
+        const val KEY_ORB_Y = "orb_spot_y"
     }
 }

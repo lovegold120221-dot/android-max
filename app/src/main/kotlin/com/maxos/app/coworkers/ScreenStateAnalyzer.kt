@@ -24,6 +24,20 @@ data class ScreenState(
     }
 }
 
+object VolatileText {
+    private val TIME_RE = Regex("\\b\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*[AP]M)?\\b", RegexOption.IGNORE_CASE)
+    private val DURATION_RE = Regex("\\b\\d+\\s*[hms](?:\\s+\\d+\\s*[ms])?\\b", RegexOption.IGNORE_CASE)
+    private val PERCENT_RE = Regex("\\b\\d{1,3}(?:\\.\\d+)?%")
+    private val SIZE_RE = Regex("\\b\\d+(?:\\.\\d+)?\\s*(?:KB|MB|GB|TB|B/s|KB/s|MB/s)\\b", RegexOption.IGNORE_CASE)
+
+    /** Strips volatile clocks, countdowns, percentages, and transfer sizes without erasing stable numbers like item indices. */
+    fun normalize(text: String): String = text
+        .replace(TIME_RE, "[TIME]")
+        .replace(DURATION_RE, "[DUR]")
+        .replace(PERCENT_RE, "[PCT]")
+        .replace(SIZE_RE, "[SIZE]")
+}
+
 /**
  * Inspects a formatted screen to spot loading spinners, modal popups with safe dismiss labels,
  * validation errors, and structural fingerprints. Security rule: NEVER suggests auto-dismissing
@@ -65,7 +79,7 @@ object ScreenStateAnalyzer {
         val isDialog = hasDialogClass || (safeDismissEntry != null && read.index.size <= 24)
         val dismissLabel = safeDismissEntry?.let { (id, n) -> "$id \"${n.label.take(24)}\"" }
 
-        // Structural hash ignores dynamic digits (clocks, live counts) to detect real screen changes & loops.
+        // Structural hash ignores volatile clocks, timers, percentages, and dynamic digits to detect real screen changes & loops.
         val structural = read.index.values.map { n ->
             val kind = when {
                 n.editable -> "I"
@@ -73,7 +87,7 @@ object ScreenStateAnalyzer {
                 n.scrollable -> "S"
                 else -> "T"
             }
-            val clean = if (n.password) "" else n.label.replace(Regex("\\d+"), "#").take(24)
+            val clean = if (n.password) "" else VolatileText.normalize(n.label).replace(Regex("\\d+"), "#").take(24)
             "$kind:$clean:${n.checked}:${n.selected}"
         }.hashCode()
 

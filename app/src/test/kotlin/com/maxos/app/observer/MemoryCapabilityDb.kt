@@ -26,4 +26,11 @@ class MemoryCapabilityDb : CapabilityDb {
         rows.clear()
         events.clear()
     }
+
+    override fun pruneOlderThan(cutoffMs: Long): Int {
+        val expiredIds = rows.values.filter { it.lastDetectedAt < cutoffMs }.map { it.rowId }.toSet()
+        expiredIds.forEach { rows.remove(it) }
+        events.removeAll { it.rowId in expiredIds }
+        return expiredIds.size
+    }
 }

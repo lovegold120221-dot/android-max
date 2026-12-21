@@ -37,24 +37,26 @@ object ScreenDiff {
 
         val oldById = oldBody.associateBy { idPrefix(it) }
         val newById = newBody.associateBy { idPrefix(it) }
-        val oldSet = oldBody.toSet()
-        val newSet = newBody.toSet()
+        val oldBodiesNormalized = oldBody.map { VolatileText.normalize(bodyPart(it)) }.toSet()
+        val newBodiesNormalized = newBody.map { VolatileText.normalize(bodyPart(it)) }.toSet()
 
-        // Track changes by content (ignoring id shifts) AND by id updates.
+        // Track changes by content (ignoring id shifts and volatile clocks/timers) AND by id updates.
         val added = ArrayList<String>()
         val removed = ArrayList<String>()
         val changed = ArrayList<String>()
 
         for ((id, line) in newById) {
             val prev = oldById[id]
+            val normalizedNew = VolatileText.normalize(bodyPart(line))
             when {
-                prev == null && line !in oldSet -> added += line
-                prev != null && prev != line && bodyPart(prev) != bodyPart(line) -> changed += line
+                prev == null && normalizedNew !in oldBodiesNormalized -> added += line
+                prev != null && VolatileText.normalize(bodyPart(prev)) != normalizedNew -> changed += line
             }
         }
         for ((id, line) in oldById) {
             val next = newById[id]
-            if (next == null && line !in newSet) removed += line
+            val normalizedOld = VolatileText.normalize(bodyPart(line))
+            if (next == null && normalizedOld !in newBodiesNormalized) removed += line
         }
 
         val totalChanges = added.size + removed.size + changed.size

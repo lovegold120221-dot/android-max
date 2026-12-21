@@ -121,6 +121,14 @@ class AutomationUpgradesTest {
         assertTrue(delta.savedChars > 0)
         assertTrue(delta.text.contains("Row 2 updated"))
 
+        val clockBefore = Array(10) { i -> if (i == 0) node("10:04 AM") else node("Row $i") { copy(clickable = true) } }
+        val clockAfter = Array(10) { i -> if (i == 0) node("10:05 AM") else node("Row $i") { copy(clickable = true) } }
+        val volatileDelta = ScreenDiff.compact(
+            ScreenFormatter.format(node(null, kids = clockBefore)),
+            ScreenFormatter.format(node(null, kids = clockAfter))
+        )
+        assertEquals("no visible change", ScreenDiff.summarize(volatileDelta))
+
         val otherApp = ScreenFormatter.format(UiNode(packageName = "com.other", children = itemsAfter.toList()))
         assertFalse(ScreenDiff.compact(before, otherApp).usedDiff)
     }

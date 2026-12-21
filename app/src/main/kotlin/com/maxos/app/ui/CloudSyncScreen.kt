@@ -234,6 +234,7 @@ private fun CloudDashboard(
 
         when (val s = aiState) {
             CloudAiUiState.Idle -> {}
+
             CloudAiUiState.Loading -> Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -241,8 +242,11 @@ private fun CloudDashboard(
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaxColors.ember)
                 Note("Thinking…")
             }
+
             is CloudAiUiState.Streaming -> Note(s.text, color = MaxColors.text)
+
             is CloudAiUiState.Success -> Note(s.text, color = MaxColors.text)
+
             is CloudAiUiState.Error -> Note(s.message, color = MaxColors.error)
         }
     }
@@ -279,7 +283,9 @@ private fun CloudDashboard(
         }
         when (val state = notesState) {
             CloudUiState.Loading -> Note("Loading notes…")
+
             is CloudUiState.Error -> Note(state.message, color = MaxColors.error)
+
             is CloudUiState.Success -> {
                 if (state.data.isEmpty()) {
                     Note(CloudCopy.EMPTY_NOTES)
@@ -319,7 +325,9 @@ private fun CloudDashboard(
 
         when (val state = routinesState) {
             CloudUiState.Loading -> Note("Loading routines…")
+
             is CloudUiState.Error -> Note(state.message, color = MaxColors.error)
+
             is CloudUiState.Success -> {
                 if (state.data.isEmpty()) {
                     Note(CloudCopy.EMPTY_ROUTINES)

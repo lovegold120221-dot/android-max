@@ -3,6 +3,7 @@ package com.maxos.app.access
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.InputMethod
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -145,6 +146,11 @@ class MaxOsAccessibilityService : AccessibilityService() {
 
     private fun childText(n: AccessibilityNodeInfo): String? = (0 until n.childCount).firstNotNullOfOrNull { i ->
         n.getChild(i)?.let { c -> (c.text ?: c.contentDescription)?.toString()?.takeIf { it.isNotBlank() } ?: childText(c) }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        overlay?.onConfigurationChanged()
     }
 
     override fun onInterrupt() = Unit

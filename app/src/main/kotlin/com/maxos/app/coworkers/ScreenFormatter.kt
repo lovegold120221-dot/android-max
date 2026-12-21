@@ -107,7 +107,13 @@ object ScreenFormatter {
         }
     }
 
-    private fun formatNum(v: Float?): String = if (v == null) "0" else if (v % 1f == 0f) v.toInt().toString() else "%.1f".format(v)
+    private fun formatNum(v: Float?): String = if (v == null) {
+        "0"
+    } else if (v % 1f == 0f) {
+        v.toInt().toString()
+    } else {
+        "%.1f".format(v)
+    }
 
     /** Resolve an id like n12 or visible text against [index], with fuzzy/synonym fallback. */
     fun resolve(target: String, index: Map<String, UiNode>): Resolution {

@@ -822,8 +822,11 @@ private fun RoutineEditorDialog(
                     val steps = stepsText.lines().map { it.trim().take(300) }.filter { it.isNotEmpty() }.take(30)
                     when {
                         cleanName.isEmpty() -> error = "Enter a routine name."
+
                         steps.isEmpty() -> error = "Add at least one step."
+
                         steps.any(MemoryStore::isSecret) -> error = "Remove passwords, codes, or card numbers."
+
                         else -> onSave(
                             Routine(
                                 name = cleanName,

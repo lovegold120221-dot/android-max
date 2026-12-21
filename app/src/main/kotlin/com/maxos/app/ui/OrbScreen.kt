@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -39,7 +40,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -116,6 +117,8 @@ fun OrbScreen(
     onTextOnly: () -> Unit = {},
     onTakeOver: () -> Unit = {},
     onScreen: () -> Unit = {},
+    captionsEnabled: Boolean = true,
+    onCaptionsChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var draft by remember { mutableStateOf("") }
@@ -134,12 +137,13 @@ fun OrbScreen(
             dismissButton = { TextButton(onClick = { explainShare = false }) { Text("Cancel") } }
         )
     }
-    var captions by rememberSaveable { mutableStateOf(true) }
     Column(modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Wordmark()
             Box(Modifier.weight(1f), Alignment.CenterEnd) { StatusPill(statusLabel(name, state)) }
-            IconButton(onClick = onOpenSettings) { Icon(painterResource(R.drawable.ic_settings), "Settings", tint = MaxColors.textSecondary) }
+            IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("settings_button")) {
+                Icon(painterResource(R.drawable.ic_settings), "Settings", tint = MaxColors.textSecondary)
+            }
         }
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -174,7 +178,7 @@ fun OrbScreen(
                         color = MaxColors.textSecondary
                     )
                 }
-                if (captions || state.textOnly) Captions(name, state)
+                if (captionsEnabled || state.textOnly) Captions(name, state)
                 // With phone control on, the floating card asks instead.
                 state.confirmation?.takeIf { !phoneControlOn }?.let { ConfirmCard(name, it, onAnswer) }
             } else {
@@ -209,7 +213,7 @@ fun OrbScreen(
             value = draft,
             onValueChange = { draft = it.take(SessionManager.MAX_MESSAGE) },
             label = { Text(if (state.active) "Steer Max" else "Message Max") },
-            trailingIcon = { TextButton(onClick = send, enabled = canSend) { Text("Send") } },
+            trailingIcon = { TextButton(onClick = send, enabled = canSend, modifier = Modifier.testTag("send_message_button")) { Text("Send") } },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { send() }),
             maxLines = 3,
@@ -218,14 +222,18 @@ fun OrbScreen(
         )
         if (state.ready && !state.takenOver) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                if (!state.textOnly) BarButton(R.drawable.ic_captions, "Captions", captions, Modifier.weight(1f)) { captions = !captions }
-                if (state.textOnly) {
-                    BarButton(R.drawable.ic_mic, "Start voice", false, Modifier.weight(1f), onVoice)
-                } else {
-                    BarButton(R.drawable.ic_mic_off, "Text only", false, Modifier.weight(1f), onTextOnly)
-                    BarButton(if (state.muted) R.drawable.ic_mic_off else R.drawable.ic_mic, if (state.muted) "Unmute" else "Mute", state.muted, Modifier.weight(1f), onToggleMute)
+                if (!state.textOnly) {
+                    BarButton(R.drawable.ic_captions, "Captions", captionsEnabled, Modifier.weight(1f).heightIn(min = 48.dp).testTag("captions_toggle")) {
+                        onCaptionsChange(!captionsEnabled)
+                    }
                 }
-                BarButton(R.drawable.ic_camera, "Camera", false, Modifier.weight(1f), onCamera)
+                if (state.textOnly) {
+                    BarButton(R.drawable.ic_mic, "Start voice", false, Modifier.weight(1f).heightIn(min = 48.dp), onVoice)
+                } else {
+                    BarButton(R.drawable.ic_mic_off, "Text only", false, Modifier.weight(1f).heightIn(min = 48.dp), onTextOnly)
+                    BarButton(if (state.muted) R.drawable.ic_mic_off else R.drawable.ic_mic, if (state.muted) "Unmute" else "Mute", state.muted, Modifier.weight(1f).heightIn(min = 48.dp), onToggleMute)
+                }
+                BarButton(R.drawable.ic_camera, "Camera", false, Modifier.weight(1f).heightIn(min = 48.dp), onCamera)
             }
         }
     }
@@ -260,6 +268,7 @@ private fun Orb(name: String, state: AgentState, onTap: () -> Unit) {
     Canvas(
         Modifier
             .size(if (state.active) 144.dp else 212.dp)
+            .testTag("orb_tap_button")
             .onGloballyPositioned { HomeOrb.center = it.boundsInWindow().center }
             .semantics { contentDescription = if (state.active) "Stop session with $name" else "Talk to $name" }
             .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onTap)
