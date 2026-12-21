@@ -8,9 +8,10 @@ data class ScreenRead(
     val secure: Boolean,
     val packageName: String?,
     val mapId: String? = null,
-    val navigationHint: String? = null
+    val navigationHint: String? = null,
+    val stateHint: String? = null
 ) {
-    fun withHints(): String = navigationHint?.let { "$text\n$it" } ?: text
+    fun withHints(): String = listOfNotNull(text, navigationHint, stateHint).joinToString("\n")
 
     companion object {
         val SECURE = ScreenRead("""{"secure":true}""", emptyMap(), 0, true, null)
@@ -39,7 +40,7 @@ object ScreenFormatter {
             if (node.packageName == SYSTEM_UI && node.viewId?.let { NOISE.containsMatchIn(it) } == true) return
             if (index.size < maxNodes) {
                 // A button already shows its child's text; listing both makes every label ambiguous.
-                val keep = node.interactive || (!interactiveOnly && node.label.isNotEmpty() && node.label != rowLabel)
+                val keep = node.interactive || node.hasError || (!interactiveOnly && node.label.isNotEmpty() && node.label != rowLabel)
                 if (keep && node.area > 0) {
                     val id = "n${++n}"
                     index[id] = node
@@ -57,12 +58,18 @@ object ScreenFormatter {
         }
         val body = lines.ifEmpty { listOf("(no labelled elements; use look_at_screen)") }
         val text = (listOf(header) + body).joinToString("\n")
-        return ScreenRead(text, index, text.hashCode(), false, pkg)
+        val raw = ScreenRead(text, index, text.hashCode(), false, pkg)
+        return raw.copy(stateHint = ScreenStateAnalyzer.analyze(raw).hint())
     }
 
     private fun line(id: String, n: UiNode, name: String?): String {
+        val cls = n.className.substringAfterLast('.')
         val kind = when {
             n.editable -> "input"
+            n.isRange -> "slider"
+            n.checkable && cls.contains("Switch", ignoreCase = true) -> "switch"
+            n.checkable && cls.contains("Check", ignoreCase = true) -> "chk"
+            n.selected && cls.contains("Tab", ignoreCase = true) -> "tab"
             n.clickable || n.longClickable -> "btn"
             n.scrollable -> "list"
             else -> "txt"
@@ -74,6 +81,10 @@ object ScreenFormatter {
             if (n.password) add("pwd")
             if (n.scrollable) add("scr")
             if (n.checked) add("chk")
+            if (n.selected) add("sel")
+            if (n.heading) add("hdr")
+            if (!n.enabled) add("dis")
+            if (n.isRange) add("val=${formatNum(n.rangeValue)}/${formatNum(n.rangeMax)}")
         }
         val label = if (n.password) {
             ""
@@ -86,11 +97,19 @@ object ScreenFormatter {
             append(id).append(' ').append(kind)
             if (label.isNotEmpty()) append(" \"").append(label.replace("\"", "'")).append('"')
             if (name != null) append(" for \"").append(name.take(MAX_TEXT).replace("\"", "'")).append('"')
+            if (!n.password && !n.stateDescription.isNullOrBlank()) {
+                append(" state=\"").append(n.stateDescription.take(24).replace("\"", "'")).append('"')
+            }
+            if (!n.password && !n.errorText.isNullOrBlank()) {
+                append(" err=\"").append(n.errorText.take(40).replace("\"", "'")).append('"')
+            }
             if (flags.isNotEmpty()) append(' ').append(flags.joinToString(" "))
         }
     }
 
-    /** Resolve an id like n12 or visible text against [index]. */
+    private fun formatNum(v: Float?): String = if (v == null) "0" else if (v % 1f == 0f) v.toInt().toString() else "%.1f".format(v)
+
+    /** Resolve an id like n12 or visible text against [index], with fuzzy/synonym fallback. */
     fun resolve(target: String, index: Map<String, UiNode>): Resolution {
         val t = target.trim()
         index[t.lowercase()]?.let { return Resolution.Found(t.lowercase(), it) }
@@ -100,6 +119,6 @@ object ScreenFormatter {
             if (one != null) return Resolution.Found(one.key, one.value)
             if (hits.size > 1) return Resolution.Ambiguous(hits.keys.take(5).map { "$it \"${index.getValue(it).label.take(30)}\"" })
         }
-        return Resolution.NotFound
+        return TargetMatcher.fallbackResolve(t, index)
     }
 }

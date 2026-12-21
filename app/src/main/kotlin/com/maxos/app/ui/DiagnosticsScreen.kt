@@ -28,11 +28,23 @@ import com.maxos.app.core.SpeedLog
 fun DiagnosticsScreen(onBack: () -> Unit) {
     val lines by DiagLog.recent.collectAsStateWithLifecycle()
     val samples by SpeedLog.samples.collectAsStateWithLifecycle()
+    val metrics by com.maxos.app.core.AutomationMetrics.snapshot.collectAsStateWithLifecycle()
     val speed = remember(samples) { SpeedLog.stats() }
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
         ScreenHeader("Diagnostics", onBack)
         Note("Names, lengths and outcomes only: no speech, screen text or typed text.")
+        if (metrics.actionsTotal > 0 || metrics.tasksCompleted > 0 || metrics.macrosRun > 0) {
+            Text("Automation", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "${metrics.successRatePercent}% verified · ${metrics.verifiedOk}/${metrics.actionsTotal} ok · ${metrics.recovered} healed · ${metrics.failed} failed · ${metrics.blocked} blocked",
+                style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.sp, color = MaxColors.textSecondary)
+            )
+            Text(
+                "Deltas: ${metrics.deltasUsed} (${metrics.charsSaved / 1024} KB saved) · Tasks done: ${metrics.tasksCompleted} · Macros: ${metrics.macrosRun}",
+                style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.sp, color = MaxColors.textSecondary)
+            )
+        }
         if (speed.isNotEmpty()) {
             Text("Speed", style = MaterialTheme.typography.titleLarge)
             Note("Last ${samples.size} actions, p50 / p90 in milliseconds.")

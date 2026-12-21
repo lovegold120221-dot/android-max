@@ -231,6 +231,11 @@ class AgentTools(
         }
     }
 
+    /** Runs compiled routine macro steps deterministically through ToolRouter (all guarded). */
+    suspend fun runMacro(steps: List<com.maxos.app.skills.MacroStep>): ToolResult = MacroRunner.execute(steps) { tool, args ->
+        router.operatorAct(tool, args)
+    }
+
     /** Gateway model switches and quota events, kept in the ledger without prompts or keys. */
     fun recordBrainEvent(kind: String, detail: String) {
         ledger.event(kind, detail)

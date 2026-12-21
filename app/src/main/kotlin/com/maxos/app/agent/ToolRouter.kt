@@ -3,14 +3,19 @@ package com.maxos.app.agent
 import com.maxos.app.access.Pt
 import com.maxos.app.access.SensitiveApps
 import com.maxos.app.core.ActivityTracker
+import com.maxos.app.core.AutomationMetrics
 import com.maxos.app.core.DiagLog
 import com.maxos.app.core.PendingNote
 import com.maxos.app.core.SpeedLog
 import com.maxos.app.coworkers.FieldFinder
 import com.maxos.app.coworkers.FieldKind
 import com.maxos.app.coworkers.Resolution
+import com.maxos.app.coworkers.ScreenDiff
+import com.maxos.app.coworkers.ScreenExtractor
 import com.maxos.app.coworkers.ScreenFormatter
 import com.maxos.app.coworkers.ScreenRead
+import com.maxos.app.coworkers.TargetMatcher
+import com.maxos.app.coworkers.TargetSignature
 import com.maxos.app.skills.NeedsAccess
 import com.maxos.app.skills.Skill
 import com.maxos.app.skills.Step
@@ -108,6 +113,12 @@ class ToolRouter(
         SpeedLog.record(call.name, ms, result.screenAfter?.length ?: 0)
         DiagLog.log { "speed ${call.name} ${ms}ms" }
         ledger.record(call.name, result.status.wire, ledgerArgs(call))
+        if (call.name in ACTUATING) {
+            AutomationMetrics.recordAction(
+                ok = result.status == ToolStatus.DONE,
+                blocked = result.status == ToolStatus.BLOCKED
+            )
+        }
         recordActivity(call.name, result)
         return result.copy(now = activity.now())
     }
@@ -198,6 +209,8 @@ class ToolRouter(
         val a = call.args
         return when (call.name) {
             "read_screen" -> screenResult(phone.readScreen(a.bool("interactive_only") ?: false))
+
+            "extract_screen" -> extractScreen(a)
 
             "wait_for" -> screenResult(phone.waitFor(a.str("text"), (a.long("timeout_ms") ?: 3_000).coerceIn(0, 8_000)))
 
@@ -582,7 +595,9 @@ class ToolRouter(
         if (before != null && !after.secure && after.packageName == before.packageName && after.hash == before.hash && !(secretOk && tool == "type_text")) {
             return ToolResult(ToolStatus.FAILED, "${o.summary.trimEnd('.')}, but nothing changed on screen.", screenAfter = after.text)
         }
-        return ToolResult.done(o.summary, screenAfter = after.withHints().takeUnless { after.secure })
+        val delta = ScreenDiff.compact(before, after)
+        AutomationMetrics.recordDiff(delta.usedDiff, delta.savedChars)
+        return ToolResult.done(o.summary, screenAfter = if (after.secure) null else delta.text)
     }
 
     /** Re-resolve each known control under the existing actuation lock. A mismatch ends replay. */
@@ -720,13 +735,33 @@ class ToolRouter(
         }
     }
 
-    /** Reworks an id that no longer means the same element after navigating: resolve it by its old label. */
+    /** Self-heals an id that no longer points to the same element after navigating via TargetSignature + TargetMatcher. */
     private fun retarget(args: JsonObject, origin: ScreenRead, now: ScreenRead): JsonObject {
         val target = args.str("target") ?: return args
         if (!ID_NODE.matches(target)) return args
-        val label = origin.index[target]?.label?.takeIf { it.isNotBlank() } ?: return args
-        if (now.index[target]?.label == label) return args
+        val origNode = origin.index[target.lowercase()] ?: return args
+        val sig = TargetSignature.of(origNode)
+        val current = now.index[target.lowercase()]
+        if (current != null && current.label == origNode.label && current.viewId == origNode.viewId) return args
+        TargetMatcher.rebind(sig, now.index)?.let { rebound ->
+            return JsonObject(args + ("target" to JsonPrimitive(rebound)))
+        }
+        val label = origNode.label.takeIf { it.isNotBlank() } ?: return args
         return JsonObject(args + ("target" to JsonPrimitive(label)))
+    }
+
+    private suspend fun extractScreen(a: JsonObject): ToolResult {
+        val mode = a.str("mode") ?: "items"
+        val filter = a.str("filter")
+        val read = phone.readScreen(false)
+        noteLocation(read)
+        return ScreenExtractor.extract(read, mode, filter).fold(
+            onSuccess = { data -> ToolResult.done("Extracted $mode from screen.", data) },
+            onFailure = { e ->
+                if (e is SecurityException) ToolResult.blocked(e.message ?: "Protected screen.")
+                else ToolResult.failed(e.message ?: "Couldn't extract data.")
+            }
+        )
     }
 
     /** Pressing Send after typing follows the rules for tapping Send. [approved]: the user has agreed to this very submit. */
@@ -817,6 +852,7 @@ class ToolRouter(
 
         val ALL = ACTUATING + SKILLS + setOf(
             "read_screen",
+            "extract_screen",
             "wait_for",
             "task_status",
             "stop_task",
@@ -832,7 +868,7 @@ class ToolRouter(
         )
 
         /** Tools that read or touch the screen; their summaries quote any screen or typed text. */
-        val PHONE = ACTUATING + setOf("read_screen", "wait_for", "look_at_screen", "annotate")
+        val PHONE = ACTUATING + setOf("read_screen", "extract_screen", "wait_for", "look_at_screen", "annotate")
 
         /** Work without access to the screen. */
         val OFF_SCREEN = setOf("end_session", "confirm_action", "remember_note", "forget", "whats_happening", "forget_conversation") +

@@ -65,25 +65,41 @@ class AppMapStore(
         put(m.copy(paths = (m.paths - listOfNotNull(old).toSet() + edge).filter { it.failures < 3 }.takeLast(60)))
     }
 
-    /** Shortest previously successful route to a screen containing this control. */
+    /** Highest-reliability shortest route to a screen containing this control (weighted Dijkstra). */
     fun route(pkg: String, from: String, target: String): List<MapPath>? {
         val m = map(pkg) ?: return null
-        val queue = ArrayDeque<Pair<String, List<MapPath>>>()
-        val seen = mutableSetOf(from)
-        queue.add(from to emptyList())
-        while (queue.isNotEmpty()) {
-            val (here, steps) = queue.removeFirst()
+        data class State(val screen: String, val cost: Double, val steps: List<MapPath>)
+        val bestCost = HashMap<String, Double>()
+        val frontier = ArrayList<State>()
+        bestCost[from] = 0.0
+        frontier += State(from, 0.0, emptyList())
+        while (frontier.isNotEmpty()) {
+            val minIdx = frontier.indices.minByOrNull { frontier[it].cost } ?: break
+            val (here, cost, steps) = frontier.removeAt(minIdx)
+            if (cost > (bestCost[here] ?: Double.MAX_VALUE)) continue
             if (m.screens[here].orEmpty().any { it.name.equals(target.trim(), true) }) return steps
             if (steps.size >= 5) continue
-            m.paths.filter { it.from == here }.sortedByDescending { it.successes - it.failures }.forEach {
-                if (seen.add(it.to)) queue.add(it.to to (steps + it))
+            for (edge in m.paths.filter { it.from == here }) {
+                val reliability = (edge.successes + 1.0) / (edge.successes + edge.failures + 2.0)
+                // Lower cost favors fewer hops and higher historical success rate.
+                val nextCost = cost + 1.0 + (1.0 - reliability) * 2.0
+                if (nextCost < (bestCost[edge.to] ?: Double.MAX_VALUE)) {
+                    bestCost[edge.to] = nextCost
+                    frontier += State(edge.to, nextCost, steps + edge)
+                }
             }
         }
         return null
     }
 
-    fun hint(pkg: String, hash: String): String? = map(pkg)?.paths?.filter { it.from == hash }?.takeIf { it.isNotEmpty() }
-        ?.take(4)?.joinToString(", ", prefix = "Known navigation: ") { it.control.name }
+    fun hint(pkg: String, hash: String): String? = map(pkg)?.paths?.filter { it.from == hash }
+        ?.sortedByDescending { (it.successes + 1.0) / (it.successes + it.failures + 2.0) }
+        ?.takeIf { it.isNotEmpty() }
+        ?.take(5)
+        ?.joinToString(", ", prefix = "Known navigation: ") { e ->
+            val pct = ((e.successes * 100) / (e.successes + e.failures).coerceAtLeast(1))
+            "${e.control.name} ($pct%)"
+        }
 
     @Synchronized
     fun forget(pkg: String) {
@@ -114,16 +130,20 @@ class AppMapStore(
         private val names = setOf(
             "search", "home", "settings", "inbox", "compose", "library", "subscriptions", "profile", "menu",
             "more", "notifications", "explore", "account", "audio", "video", "playlists", "history", "chats",
-            "favorites", "saved", "cart", "apps", "display", "storage", "network & internet", "battery", "privacy"
+            "favorites", "saved", "cart", "apps", "display", "storage", "network & internet", "battery", "privacy",
+            "discover", "feed", "orders", "messages", "calls", "contacts", "calendar", "files", "downloads",
+            "uploads", "bookmarks", "categories", "filters", "sort", "refresh", "help", "about", "security",
+            "sound", "accessibility", "wifi", "bluetooth", "location", "share", "new", "edit", "done",
+            "hanap", "tahanan", "balita", "mensahe", "settings"
         )
-        private val staticId = Regex("(?:action_|btn_|tab_|fab_)?(?:[a-z]+)(?:_button|_tab|_edit_text|_box|_icon)?")
+        private val staticId = Regex("(?:action_|btn_|tab_|fab_|nav_)?(?:[a-z]+)(?:_button|_tab|_edit_text|_box|_icon|_item)?")
 
         fun control(n: UiNode): Landmark? {
             if (!n.visible || !n.interactive || n.password || n.checkable) return null
             val name = (if (n.editable) n.hint else n.label)?.trim()?.lowercase() ?: return null
             if (name !in names) return null
             val id = n.viewId?.substringAfterLast('/')?.takeIf {
-                staticId.matches(it) && it.split('_').all { part -> part in names || part in setOf("action", "btn", "tab", "fab", "button", "edit", "text", "box", "icon") }
+                staticId.matches(it) && it.split('_').all { part -> part in names || part in setOf("action", "btn", "tab", "fab", "nav", "button", "edit", "text", "box", "icon", "item") }
             }
             return Landmark(name, id)
         }

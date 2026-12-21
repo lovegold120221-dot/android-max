@@ -128,6 +128,7 @@ class MaxOsAccessibilityService : AccessibilityService() {
             SensitiveApps.isSensitive(pkg) -> Gesture(app, Gesture.Kind.PRIVATE)
             e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> Gesture(app, Gesture.Kind.TAP)
             e.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED -> Gesture(app, Gesture.Kind.TAP, label(e))
+            e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED -> Gesture(app, Gesture.Kind.SCROLL, "down")
             e.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && e.isPassword -> Gesture(app, Gesture.Kind.PASSWORD)
             e.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> Gesture(app, Gesture.Kind.TYPE, e.text.joinToString(" "))
             else -> return

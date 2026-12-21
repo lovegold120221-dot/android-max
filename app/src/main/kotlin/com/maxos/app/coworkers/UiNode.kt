@@ -22,12 +22,22 @@ data class UiNode(
     val checkable: Boolean = false,
     val checked: Boolean = false,
     val visible: Boolean = true,
+    val enabled: Boolean = true,
+    val selected: Boolean = false,
+    val heading: Boolean = false,
+    val stateDescription: String? = null,
+    val errorText: String? = null,
+    val rangeValue: Float? = null,
+    val rangeMin: Float? = null,
+    val rangeMax: Float? = null,
     val children: List<UiNode> = emptyList(),
     val handle: Any? = null
 ) {
     val centerX get() = (left + right) / 2
     val centerY get() = (top + bottom) / 2
     val area get() = (right - left).toLong() * (bottom - top)
-    val interactive get() = clickable || longClickable || editable || scrollable
+    val interactive get() = clickable || longClickable || editable || scrollable || rangeMax != null
     val label: String get() = (text?.takeIf { it.isNotBlank() } ?: desc ?: "").trim()
+    val hasError: Boolean get() = !errorText.isNullOrBlank()
+    val isRange: Boolean get() = rangeValue != null && rangeMax != null
 }

@@ -13,6 +13,7 @@ import com.maxos.app.agent.PhoneController
 import com.maxos.app.agent.SensitiveFields
 import com.maxos.app.agent.TargetInfo
 import com.maxos.app.agent.TypeRequest
+import com.maxos.app.core.AutomationMetrics
 import com.maxos.app.core.DiagLog
 import com.maxos.app.coworkers.FieldFinder
 import com.maxos.app.coworkers.FieldKind
@@ -20,6 +21,8 @@ import com.maxos.app.coworkers.Resolution
 import com.maxos.app.coworkers.ScreenFormatter
 import com.maxos.app.coworkers.ScreenRead
 import com.maxos.app.coworkers.SettleWatcher
+import com.maxos.app.coworkers.TargetMatcher
+import com.maxos.app.coworkers.TargetSignature
 import com.maxos.app.coworkers.UiNode
 import com.maxos.app.overlay.ActionTrail
 import com.maxos.app.overlay.NoTrail
@@ -61,9 +64,16 @@ class AccessibilityPhoneController(
         val windows = service.windows.orEmpty().filter {
             it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD
         }
-        val main = windows.firstOrNull { it.isActive } ?: windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-        val root = main?.root ?: service.rootInActiveWindow ?: return null
-        return NodeAdapter.convert(root)
+        val mainWin = windows.firstOrNull { it.isActive } ?: windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        val mainRoot = mainWin?.root ?: service.rootInActiveWindow ?: return null
+        val base = NodeAdapter.convert(mainRoot)
+        // Include popup menus, dropdowns, and dialogs floating above the main app window.
+        val overlays = windows.filter {
+            it != mainWin && it.layer > (mainWin?.layer ?: -1) &&
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                it.root?.packageName == mainRoot.packageName
+        }.mapNotNull { w -> w.root?.let(NodeAdapter::convert) }
+        return if (overlays.isEmpty()) base else base.copy(children = base.children + overlays)
     }
 
     /** Last resort after every accessibility way failed. Checked again here: the app may have changed since the guard looked. */
@@ -105,12 +115,26 @@ class AccessibilityPhoneController(
         read.copy(mapId = hash, navigationHint = maps.hint(pkg, hash))
     }
 
-    /** Ids come from the last read; visible text is looked up on the current screen. */
+    /** Ids come from the last read (with self-healing rebind if stale); visible text is looked up on the current screen. */
     private suspend fun find(target: String): Resolution {
         val read = last
         if (read != null && ID.matches(target.trim())) {
             val r = ScreenFormatter.resolve(target, read.index)
-            if (r is Resolution.Found && (r.node.handle as? AccessibilityNodeInfo)?.refresh() == true) return r
+            if (r is Resolution.Found) {
+                if ((r.node.handle as? AccessibilityNodeInfo)?.refresh() == true) return r
+                // Self-heal stale node reference by matching its viewId/label/role/position on a fresh read.
+                val sig = TargetSignature.of(r.node)
+                val fresh = readScreen(false)
+                val reboundId = TargetMatcher.rebind(sig, fresh.index)
+                if (reboundId != null) {
+                    val reboundNode = fresh.index.getValue(reboundId)
+                    if ((reboundNode.handle as? AccessibilityNodeInfo)?.refresh() == true) {
+                        DiagLog.log { "rebind $target->$reboundId" }
+                        AutomationMetrics.recordAction(ok = true, recovered = true)
+                        return Resolution.Found(reboundId, reboundNode)
+                    }
+                }
+            }
             return Resolution.NotFound
         }
         return ScreenFormatter.resolve(target, readScreen(false).index)
@@ -245,6 +269,17 @@ class AccessibilityPhoneController(
                 return true
             }
             n = n.parent
+        }
+        // Recovery: if node is partially off-screen, bring it into view before gesture fallback.
+        if (node.actionList.any { it.id == AccessibilityAction.ACTION_SHOW_ON_SCREEN.id }) {
+            if (node.performAction(AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)) {
+                delay(120)
+                if (node.refresh() && !long && node.isClickable && node.performAction(action)) {
+                    DiagLog.log { "tap: RECOVER_SHOW=true" }
+                    AutomationMetrics.recordAction(ok = true, recovered = true)
+                    return true
+                }
+            }
         }
         return press(center(node), if (long) LONG_MS else TAP_MS)
     }

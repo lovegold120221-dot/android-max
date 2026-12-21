@@ -61,7 +61,8 @@ fun phoneSkills(
     update: (String) -> Unit = {},
     activity: ActivityTracker? = ActivityBridge.tracker,
     sendImage: ((ByteArray) -> Unit)? = null,
-    cap: SpendingCap? = null
+    cap: SpendingCap? = null,
+    runMacro: (suspend (List<com.maxos.app.skills.MacroStep>) -> com.maxos.app.agent.ToolResult)? = null
 ): List<Skill> {
     val tokens = TokenStore(context)
     val http = OkHttpClient()
@@ -100,7 +101,7 @@ fun phoneSkills(
             history = browser.history
         ),
         ListAppsSkill(InstalledApps.get(context)::live),
-        RoutineSkill(routineStore(context), InstalledApps.get(context)::live) { MaxOsAccessibilityService.instance.value != null },
+        RoutineSkill(routineStore(context), InstalledApps.get(context)::live, runMacro) { MaxOsAccessibilityService.instance.value != null },
         NotificationSkill(MaxNotificationListener.inbox),
         GmailSkill(gmail, attachmentSource = { name -> outbox.resolve(name) }, saveAttachment = { name, bytes -> saveToDownloads(context, name, bytes) }),
         VaultSkill(vault),

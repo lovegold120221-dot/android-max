@@ -27,6 +27,10 @@ object NodeAdapter {
             // A clickable row usually carries its label on a child.
             val label = text ?: n.contentDescription?.toString()
                 ?: if (n.isClickable) children.firstLabel() else null
+            val stateDesc = if (Build.VERSION.SDK_INT >= 30 && !n.isPassword) n.stateDescription?.toString()?.takeIf { it.isNotBlank() } else null
+            val heading = Build.VERSION.SDK_INT >= 28 && n.isHeading
+            val error = if (!n.isPassword) n.error?.toString()?.takeIf { it.isNotBlank() } else null
+            val range = if (!n.isPassword) n.rangeInfo else null
             return UiNode(
                 packageName = n.packageName?.toString().orEmpty(),
                 className = n.className?.toString().orEmpty(),
@@ -44,6 +48,14 @@ object NodeAdapter {
                 checkable = n.isCheckable,
                 checked = n.isChecked,
                 visible = n.isVisibleToUser,
+                enabled = n.isEnabled,
+                selected = n.isSelected,
+                heading = heading,
+                stateDescription = stateDesc,
+                errorText = error,
+                rangeValue = range?.current,
+                rangeMin = range?.min,
+                rangeMax = range?.max,
                 children = children,
                 handle = n
             )

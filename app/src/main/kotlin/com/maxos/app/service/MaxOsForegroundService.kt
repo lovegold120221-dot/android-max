@@ -160,6 +160,7 @@ class MaxOsForegroundService : LifecycleService() {
         }
         val voice = VoiceStore(this).selectedNow()
         if (textOnly) stopWake()
+        com.maxos.app.core.AutomationMetrics.reset()
         val notice = if (textOnly) textNotification() else buildNotification(voice)
         if (!goForeground(notice, textOnly)) return
         val key = SecureApiKeyStore(this).get() ?: return fail("No service key saved")
@@ -235,7 +236,8 @@ class MaxOsForegroundService : LifecycleService() {
                 coding = { prompt -> gateway.router.chat(com.maxos.app.brains.BrainRole.CODING, prompt) },
                 update = { text -> manager?.pushUpdate(text) },
                 sendImage = live::sendImage,
-                cap = cap
+                cap = cap,
+                runMacro = { steps -> agentRef?.runMacro(steps) ?: com.maxos.app.agent.ToolResult.failed("Agent isn't ready yet.") }
             ),
             openCamera = { openActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)) },
             locked = { getSystemService(KeyguardManager::class.java).isDeviceLocked }

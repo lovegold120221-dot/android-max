@@ -61,9 +61,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.maxos.app.R
 import com.maxos.app.core.AgentPhase
 import com.maxos.app.core.AgentState
+import com.maxos.app.core.AutomationMetrics
 import com.maxos.app.core.PendingConfirmation
 import com.maxos.app.live.SessionManager
 import java.time.LocalTime
@@ -162,6 +164,15 @@ fun OrbScreen(
                     Text("Actions stopped. Send a new request or resume from here.", color = MaxColors.ember)
                 } else {
                     state.activity?.takeIf { it.isNotBlank() }?.let { Text(it, color = MaxColors.ember, style = MaterialTheme.typography.bodyMedium) }
+                }
+                val metrics by AutomationMetrics.snapshot.collectAsStateWithLifecycle()
+                if (metrics.actionsTotal > 0 || metrics.tasksCompleted > 0 || metrics.macrosRun > 0) {
+                    Text(
+                        metrics.summaryLine(),
+                        Modifier.background(MaxColors.surface, CircleShape).border(Hairline, CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaxColors.textSecondary
+                    )
                 }
                 if (captions || state.textOnly) Captions(name, state)
                 // With phone control on, the floating card asks instead.
