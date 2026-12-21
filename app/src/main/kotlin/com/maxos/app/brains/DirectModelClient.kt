@@ -2,6 +2,7 @@ package com.maxos.app.brains
 
 import java.io.IOException
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -10,6 +11,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -50,20 +53,38 @@ data class ChatOutcome(
 class DirectModelClient(
     private val baseHttp: OkHttpClient,
     private val store: ProviderStore,
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val modelCacheTtlMs: Long = DEFAULT_MODEL_CACHE_TTL_MS,
+    maxConcurrentRequests: Int = DEFAULT_MAX_CONCURRENT
 ) {
+    private data class CachedModels(val models: List<ModelInfo>, val atMs: Long)
+
     private val client = baseHttp.newBuilder().readTimeout(Duration.ZERO).build()
     private val json = Json { ignoreUnknownKeys = true }
+    private val modelCache = ConcurrentHashMap<String, CachedModels>()
+    private val inFlightLimit = Semaphore(maxConcurrentRequests.coerceAtLeast(1))
 
     private fun httpFor(target: ProviderTarget): OkHttpClient = client.newBuilder()
         .callTimeout(target.timeoutMs, TimeUnit.MILLISECONDS)
         .build()
 
+    fun invalidateModelCache(providerKey: String? = null) {
+        if (providerKey == null) {
+            modelCache.clear()
+        } else {
+            modelCache.keys.removeIf { it.startsWith("$providerKey|") }
+        }
+    }
+
+    fun evictIdleConnections() {
+        client.connectionPool.evictAll()
+    }
+
     /** Fetches live models from one preset provider. */
-    suspend fun listModels(provider: ProviderId): List<ModelInfo> = listModels(ProviderTarget.Preset(provider, store.settings(provider)))
+    suspend fun listModels(provider: ProviderId, bypassCache: Boolean = false): List<ModelInfo> = listModels(ProviderTarget.Preset(provider, store.settings(provider)), bypassCache)
 
     /** Fetches live models from any preset or custom profile target. */
-    suspend fun listModels(target: ProviderTarget): List<ModelInfo> {
+    suspend fun listModels(target: ProviderTarget, bypassCache: Boolean = false): List<ModelInfo> {
         val baseUrl = store.effectiveBaseUrl(target)
         if (!ProviderStore.isSafeBaseUrl(baseUrl)) {
             throw DirectApiHttpException(target.providerIdOrCustom(), 0, "${target.displayName} needs a valid HTTPS or LAN base URL.", providerKey = target.providerKey)
@@ -71,6 +92,13 @@ class DirectModelClient(
         val key = store.apiKey(target)
         if (key.isNullOrBlank() && !target.keyOptional) {
             throw DirectApiHttpException(target.providerIdOrCustom(), 401, "${target.displayName} needs a saved key.", providerKey = target.providerKey)
+        }
+        val cacheKey = "${target.providerKey}|$baseUrl"
+        if (!bypassCache && modelCacheTtlMs > 0L) {
+            val cached = modelCache[cacheKey]
+            if (cached != null && clock() - cached.atMs < modelCacheTtlMs) {
+                return cached.models
+            }
         }
 
         val fetched = when (target.spec) {
@@ -87,7 +115,11 @@ class DirectModelClient(
                 out.add(0, buildSeedModel(target, configuredDefault))
             }
         }
-        return out.distinctBy { it.id }
+        val result = out.distinctBy { it.id }
+        if (modelCacheTtlMs > 0L) {
+            modelCache[cacheKey] = CachedModels(result, clock())
+        }
+        return result
     }
 
     /** Returns default/configured model stubs without hitting the network (for instant UI display). */
@@ -129,7 +161,7 @@ class DirectModelClient(
         }
         val started = clock()
         return try {
-            val models = listModels(target)
+            val models = listModels(target, bypassCache = true)
             val latency = (clock() - started).coerceAtLeast(0L)
             if (models.isNotEmpty()) {
                 ProviderTestResult(true, "Connected · ${models.size} models available (${latency}ms).", models.size, latencyMs = latency)
@@ -353,27 +385,29 @@ class DirectModelClient(
     ): Flow<String> = flow {
         val (baseUrl, key, rawModel) = validateChatParams(target, modelId)
         val req = buildStreamRequest(target, baseUrl, key, rawModel, prompt, imageBase64, systemPrompt)
-        val call = httpFor(target).newCall(req)
-        val response = call.awaitRaw(target)
-        response.use { res ->
-            val reader = res.body.charStream().buffered()
-            var sawAnyChunk = false
-            while (true) {
-                val line = reader.readLine() ?: break
-                if (!line.startsWith("data:")) continue
-                val payload = line.removePrefix("data:").trim()
-                if (payload.isBlank() || payload == "[DONE]") continue
-                val delta = extractSseDelta(target.spec, payload)
-                if (!delta.isNullOrEmpty()) {
-                    sawAnyChunk = true
-                    emit(delta)
+        inFlightLimit.withPermit {
+            val call = httpFor(target).newCall(req)
+            val response = call.awaitRaw(target)
+            response.use { res ->
+                val reader = res.body.charStream().buffered()
+                var sawAnyChunk = false
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val payload = line.removePrefix("data:").trim()
+                    if (payload.isBlank() || payload == "[DONE]") continue
+                    val delta = extractSseDelta(target.spec, payload)
+                    if (!delta.isNullOrEmpty()) {
+                        sawAnyChunk = true
+                        emit(delta)
+                    }
                 }
-            }
-            if (!sawAnyChunk) {
-                // Non-streaming JSON fallback if server ignored stream=true
-                val trimmed = res.peekBody(4096).string().trim()
-                if (trimmed.startsWith("{")) {
-                    extractNonStreamingFallback(target.spec, trimmed).takeIf { it.isNotEmpty() }?.let { emit(it) }
+                if (!sawAnyChunk) {
+                    // Non-streaming JSON fallback if server ignored stream=true
+                    val trimmed = res.peekBody(4096).string().trim()
+                    if (trimmed.startsWith("{")) {
+                        extractNonStreamingFallback(target.spec, trimmed).takeIf { it.isNotEmpty() }?.let { emit(it) }
+                    }
                 }
             }
         }
@@ -874,7 +908,7 @@ class DirectModelClient(
     }
 
     private suspend fun executeJson(target: ProviderTarget, request: Request): JsonObject {
-        val text = httpFor(target).newCall(request).await(target)
+        val text = inFlightLimit.withPermit { httpFor(target).newCall(request).await(target) }
         return runCatching { json.parseToJsonElement(text).jsonObject }
             .getOrElse { JsonObject(emptyMap()) }
     }
@@ -1001,6 +1035,8 @@ class DirectModelClient(
     companion object {
         private val JSON_TYPE = "application/json".toMediaType()
         const val ANTHROPIC_VERSION = "2023-06-01"
+        const val DEFAULT_MODEL_CACHE_TTL_MS = 300_000L
+        const val DEFAULT_MAX_CONCURRENT = 6
     }
 }
 

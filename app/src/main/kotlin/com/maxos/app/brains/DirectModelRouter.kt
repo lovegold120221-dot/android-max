@@ -94,7 +94,7 @@ class DirectModelRouter(
     fun approved(models: List<ModelInfo> = availableModels()): List<ModelInfo> = models.filter { RoleRouting.isAllowedByBudget(it, checklist, store.freeOnly()) }
 
     /** Refreshes models from all configured providers and custom profiles; one failure won't hide others. */
-    suspend fun refreshModels(): CatalogRefreshResult {
+    suspend fun refreshModels(bypassCache: Boolean = true): CatalogRefreshResult {
         val active = store.configuredTargets()
         if (active.isEmpty()) {
             currentModels = emptyList()
@@ -107,7 +107,7 @@ class DirectModelRouter(
         val combined = LinkedHashMap<String, ModelInfo>()
         for (target in active) {
             try {
-                val list = client.listModels(target)
+                val list = client.listModels(target, bypassCache = bypassCache)
                 healthTracker.recordSuccess(target.providerKey)
                 if (list.isNotEmpty()) {
                     list.forEach { combined.putIfAbsent(it.id, it) }

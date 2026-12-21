@@ -32,6 +32,11 @@ import com.maxos.app.agent.ToolDeclarations
 import com.maxos.app.audio.AudioEngine
 import com.maxos.app.audio.SpeakerRoute
 import com.maxos.app.audio.WakeListener
+import com.maxos.app.brains.BrainRole
+import com.maxos.app.brains.GatewayOperatorBrain
+import com.maxos.app.brains.ProviderId
+import com.maxos.app.brains.ProviderStore
+import com.maxos.app.brains.gatewayRuntime
 import com.maxos.app.core.AgentPhase
 import com.maxos.app.core.AgentState
 import com.maxos.app.core.AgentStateHolder
@@ -41,6 +46,7 @@ import com.maxos.app.coworkers.GeminiTextBrain
 import com.maxos.app.live.Live1BidiBackend
 import com.maxos.app.live.LiveBackend
 import com.maxos.app.live.LiveConfig
+import com.maxos.app.live.OpenAiRealtimeBackend
 import com.maxos.app.live.SessionManager
 import com.maxos.app.live.systemInstruction
 import com.maxos.app.observer.ObserverHub
@@ -58,6 +64,7 @@ import com.maxos.app.ui.MainActivity
 import com.maxos.app.voice.Voice
 import com.maxos.app.voice.VoiceStore
 import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 
 /** Hosts the whole voice session (D3): keeps running across app switches and screen-off. */
@@ -174,43 +181,62 @@ class MaxOsForegroundService : LifecycleService() {
         memory?.beginSession()
 
         val client = OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
             .pingInterval(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
         val now = System.currentTimeMillis()
         val conversation = if (memory == null || textOnly) null else ConversationStore.open(this).also { it.applyAutoClear(settings.autoClearDays, now) }
         val resumeHandle = conversation?.handleValid(now)
-        val live = Live1BidiBackend(
-            client,
-            key,
-            LiveConfig(
-                voices = voice.providerVoiceIds,
-                // The debug switch for LOW thinking; the live voice stays at minimal by design.
-                thinkingLevel = if (settings.diagLowThinking) "LOW" else "MINIMAL",
-                systemInstruction = systemInstruction(
-                    voice,
-                    settings.controlMode == ControlMode.AUTONOMOUS,
-                    memory?.notes(),
-                    if (memory == null) emptyList() else routineStore(this).all.map { it.name },
-                    preferences = memory?.instructions
-                ),
-                functionDeclarations = ToolDeclarations.array,
-                resumeHandle = resumeHandle
+        var agentRef: AgentTools? = null
+        val gateway = gatewayRuntime(this, client) { kind, detail ->
+            agentRef?.recordBrainEvent(kind, detail)
+        }
+        val liveConfig = LiveConfig(
+            voices = voice.providerVoiceIds,
+            // The debug switch for LOW thinking; the live voice stays at minimal by design.
+            thinkingLevel = if (settings.diagLowThinking) "LOW" else "MINIMAL",
+            systemInstruction = systemInstruction(
+                voice,
+                settings.controlMode == ControlMode.AUTONOMOUS,
+                memory?.notes(),
+                if (memory == null) emptyList() else routineStore(this).all.map { it.name },
+                preferences = memory?.instructions
             ),
-            lifecycleScope,
-            fallbackContext = { if (keyguard.isDeviceLocked) null else conversation?.resumeBlock() }
+            functionDeclarations = ToolDeclarations.array,
+            resumeHandle = resumeHandle
         )
+        val convModelId = gateway.roles.selected(BrainRole.CONVERSATION)
+        val parsedLive = convModelId?.let { ProviderStore.parseQualified(it) }
+        val openAiKey = if (parsedLive?.first == ProviderId.OPENAI && "realtime" in parsedLive.second.lowercase()) {
+            gateway.providers.apiKey(ProviderId.OPENAI)
+        } else {
+            null
+        }
+        val live: LiveBackend = if (!openAiKey.isNullOrBlank() && parsedLive != null) {
+            OpenAiRealtimeBackend(
+                client = client,
+                apiKey = openAiKey,
+                config = liveConfig,
+                scope = lifecycleScope,
+                model = parsedLive.second.ifBlank { OpenAiRealtimeBackend.DEFAULT_MODEL }
+            )
+        } else {
+            Live1BidiBackend(
+                client,
+                key,
+                liveConfig,
+                lifecycleScope,
+                fallbackContext = { if (keyguard.isDeviceLocked) null else conversation?.resumeBlock() }
+            )
+        }
         val usage = UsageStore(this)
         lateinit var mgr: SessionManager
         var manager: SessionManager? = null
-        var agentRef: AgentTools? = null
-        val gateway = com.maxos.app.brains.gatewayRuntime(this, client) { kind, detail ->
-            agentRef?.recordBrainEvent(kind, detail)
-        }
         val fallbackBrain = GeminiTextBrain(client, key, style = { settings.thinkingStyle })
-        val brain = com.maxos.app.brains.GatewayOperatorBrain(gateway, fallbackBrain, com.maxos.app.brains.BrainRole.OPERATOR)
-        val codingBrain = com.maxos.app.brains.GatewayOperatorBrain(gateway, fallbackBrain, com.maxos.app.brains.BrainRole.CODING)
-        val observerBrain = com.maxos.app.brains.GatewayOperatorBrain(gateway, fallbackBrain, com.maxos.app.brains.BrainRole.OBSERVER)
+        val brain = GatewayOperatorBrain(gateway, fallbackBrain, BrainRole.OPERATOR)
+        val codingBrain = GatewayOperatorBrain(gateway, fallbackBrain, BrainRole.CODING)
+        val observerBrain = GatewayOperatorBrain(gateway, fallbackBrain, BrainRole.OBSERVER)
         val agent = AgentTools(
             guard = SafetyGuard.fromJson(resources.openRawResource(R.raw.safety_rules).bufferedReader().use { it.readText() }),
             brain = brain,
@@ -265,8 +291,11 @@ class MaxOsForegroundService : LifecycleService() {
                 CameraFeed.sink = null
                 VoiceStore.inSession.value = null
                 conversation?.onClear = null
-                conversation?.saveHandle(if (keyguard.isDeviceLocked) null else live.resumptionHandle)
+                conversation?.saveHandle(
+                    if (keyguard.isDeviceLocked) null else (live as? Live1BidiBackend)?.resumptionHandle
+                )
                 agent.shutdown()
+                gateway.client.evictIdleConnections()
                 unregisterNetwork()
                 if (speaker != null) leaveCallAudioMode()
                 session = null
